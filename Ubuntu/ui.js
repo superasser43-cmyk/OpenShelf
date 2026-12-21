@@ -172,84 +172,73 @@ function downloads(){
  if(row.style)row.classList.toggle('running',j.status==='Downloading')
  q('.track i').style.width=pct+'%'
  q('.track').classList.toggle('indef',!done&&!j.total&&j.status!=='Paused')
- const speed=j.speed&&j.status==='Downloading'?size(j.speed)+'/s  ·  ':''
- const eta=speed&&j.total>j.bytes?'  ·  '+Math.ceil((j.total-j.bytes)/j.speed)+' s':''
- const rate=speed+size(j.bytes)+(j.total?' / '+size(j.total)+'  ·  '+Math.floor(pct)+'%':'')+eta
+ const speed=j.speed&&j.status==='Downloading'?size(j.speed)+'/s':''
+ const avg=j.avg_speed&&j.status==='Downloading'?'متوسط '+size(j.avg_speed)+'/s':''
+ const eta=j.speed&&j.total>j.bytes?'متبقي حوالي '+Math.ceil((j.total-j.bytes)/j.speed)+' ثانية':''
+ const conns=j.connections>1?j.connections+' اتصالات':''
+ const rate=[speed,avg,conns,eta,size(j.bytes)+(j.total?' / '+size(j.total)+'  ·  '+Math.floor(pct)+'%':'')].filter(Boolean).join('  ·  ')
  if(q('.rate').textContent!==rate)q('.rate').textContent=rate
  if(row.dataset.state===j.status)continue
  row.dataset.state=j.status
  q('.state').textContent=j.cancel?'ملغى':statusLabel(j)
- q('.tools').innerHTML=(j.status==='Paused'?button('resume','استكمال',j.id):['Downloading','Retrying'].includes(j.status)?button('pause','إيقاف مؤقت',j.id):'')+(['Queued','Downloading','Retrying','Paused'].includes(j.status)?button('cancel','إلغاء',j.id,'plain'):'')
- if(done)q('.tools').innerHTML=(j.path?button('reveal','فتح الموقع',j.id):'')+(j.request&&j.status==='Failed'?button('retryJob','إعادة المحاولة',j.id):'')+button('forget','مسح من السجل',j.id,'plain')
- q('.info').innerHTML=j.error&&!j.cancel?'<pre class="warn">'+esc(j.error)+'</pre>':done&&j.path?'<details><summary>المسار والبصمة</summary><pre>'+esc(j.path)+'\n'+esc(j.proof||j.sha256)+'</pre></details>':''
+ q('.tools').innerHTML=(j.status==='Paused'?button('resume','استكمال',j.id):['Downloading','Retrying'].includes(j.status)?button('pause','إيقاف مؤقت',j.id):'')+(j.status==='Queued'?button('boost','تقديم في الطابور',j.id,'plain'):'')+(['Queued','Downloading','Retrying','Paused'].includes(j.status)?button('cancel','إلغاء',j.id,'plain'):'')
+ if(done||j.status==='Interrupted')q('.tools').innerHTML=(j.status==='Done'&&S.library[j.r]?button('launch','فتح التطبيق',j.r,'primary'):'')+(j.path?button('reveal','فتح موقع الملف',j.id):'')+(j.interrupted_install?button('dpkgCheck','فحص حالة الحزمة',j.id):'')+(j.request&&['Failed','Interrupted'].includes(j.status)?button('retryJob',j.status==='Interrupted'?'استكمال وإعادة تحقق':'إعادة المحاولة',j.id):'')+button('forget','مسح من السجل',j.id,'plain')
+ const phase=j.interrupted_install?'التطبيق اتقفل أثناء التثبيت. افحص حالة الحزمة الأول؛ مش هنقتل dpkg ولا نمسح أقفاله يدويًا.':{Downloaded:'الملف نزل كامل، ولسه ما اتثبتش.',Checking:'بنقارن حجم الملف وبصمة SHA256 قبل أي تثبيت.',Installing:'التنزيل والتحقق خلصوا، والتثبيت شغال دلوقتي، والإلغاء مقفول لحد ما يخلص بأمان.',Queued:'في الطابور، هيبدأ دوره تلقائيًا.'}[j.status]
+ q('.info').innerHTML=j.error&&!j.cancel?'<pre class="warn">'+esc(j.error)+'</pre>':phase?'<p class="dim">'+phase+'</p>':done&&j.path?'<details><summary>المسار والبصمة</summary><pre>'+esc(j.path)+'\n'+esc(j.proof||j.sha256)+'</pre></details>':''
  }
  filterList()
 }
 
 
-function feed(q,order){
- const count=page==='explore'&&(compatible||sort==='downloads')?24:(P.batch||72)
- const fetchPage=i=>api('search',{q,sort:order,page:i,count})
- let ahead=null
- let n=1,busy=false,id=seq,seen=new Set()
+function feed(q,order,opts={}){
+ // Explore/search come from the ready-made store index (built server-side
+ // by the OpenShelf repository), filtered locally by the backend.  This
+ // page never calls the GitHub Search API, so it cannot hit its 403 limit.
+ const count=P.batch||72
+ let rows=null,shown=0,busy=false,id=seq
  const live=$('#live')
  live.innerHTML='<div class="grid" id="results"></div><div id="tail" class="panel"></div>'
  const tail=$('#tail')
  more=async()=>{
  if(busy||id!==seq)return
- busy=true;tail.innerHTML=seen.size?spinner:placeholders()
+ busy=true;tail.innerHTML=shown?spinner:placeholders()
  try{
- let xs=(await ahead)||await fetchPage(n);ahead=null
- const ended=xs.length<count||n>=Math.floor(1000/count)
- if((sort==='downloads'||compatible)&&page==='explore'){
- const subset=xs.slice(0,compatible?24:8)
- for(let start=0;start<subset.length;start+=4){
- if(id!==seq)return
- await Promise.all(subset.slice(start,start+4).map(async x=>{
- try{const latest=(await api('releases',{r:x.id,page:1})).find(t=>!t.beta)
- if(latest)x.match=latest.files.some(a=>a.score)
- if(latest)x.downloads=latest.files.reduce((s,a)=>s+a.downloads,0)
- }catch{}
- }))
+ if(rows===null){
+  const data=await api('explore',{q,sort:order,...opts})
+  if(id!==seq)return
+  rows=data.items.filter(x=>page==='home'||!min||Number(P.reviews[x.id]?.score||0)>=min)
+  const meta=$('#indexMeta')
+  if(meta&&data.generated_at)meta.textContent='من فهرس المتجر المحدّث '+String(data.generated_at).slice(0,10)+' · اختر حتى ٣ مشاريع للمقارنة'
  }
- if(compatible)xs=xs.filter(x=>x.match)
- if(sort==='downloads')xs.sort((a,b)=>(b.downloads??-1)-(a.downloads??-1))
- }
- if(id!==seq)return
- n++
- const stop=ended
- xs=xs.filter(x=>!seen.has(x.id)&&(page==='home'||!min||Number(P.reviews[x.id]?.score||0)>=min))
- xs.forEach(x=>seen.add(x.id))
- if(page==='explore')$('#visibleCount').textContent=seen.size+' مشروع معروض'
+ const xs=rows.slice(shown,shown+count);shown+=xs.length
+ if(page==='explore')$('#visibleCount').textContent=shown+' من '+rows.length+' مشروع'
  $('#results').insertAdjacentHTML('beforeend',xs.map(card).join(''))
- tail.innerHTML=stop?(seen.size?'نهاية النتائج':'لا توجد نتائج'):button('more','عرض المزيد')
+ const stop=shown>=rows.length
+ tail.innerHTML=stop?(rows.length?'نهاية النتائج':'لا توجد نتائج في فهرس المتجر للبحث ده'):button('more','عرض المزيد')
  if(stop)more=null
- else if(!P.noPrefetch&&!P.manual&&count>24)ahead=fetchPage(n).catch(()=>null)
- }catch(e){if(id!==seq)return;tail.innerHTML='تعذّر الاتصال بـ GitHub · '+esc(e.message)+' '+button('more','إعادة المحاولة');busy=false}
+ }catch(e){if(id!==seq)return;rows=null;tail.innerHTML=esc(e.message)+' '+button('more','إعادة المحاولة')}
  busy=false
  }
  more()
 }
-window.addEventListener('scroll',()=>{if(more&&!P.manual&&innerHeight+scrollY>document.body.scrollHeight-1050)more()})
+let scrollIdle
+window.addEventListener('scroll',()=>{document.documentElement.classList.add('scrolling');clearTimeout(scrollIdle);scrollIdle=setTimeout(()=>document.documentElement.classList.remove('scrolling'),160);if(more&&!P.manual&&innerHeight+scrollY>document.body.scrollHeight-1050)more()},{passive:true})
 function explore(q){
  query=q
  const category=Object.keys(cats).find(k=>'topic:'+cats[k]===q)
  const active=!!(compatible||license||min||sort!=='stars')
  out.innerHTML=`<div class="discover"><div class="bar"><div><small>GITHUB  /  ${esc(S.host.arch)}</small><h1>${esc(category||q||'استكشف التطبيقات')}</h1></div><div class="row">${button('layout',P.rows?'عرض شبكي':'عرض قائمة','','plain')}${button('clearFilters','إعادة الضبط','',active?'primary':'plain')}</div></div>
  <div class="strip categories">${Object.keys(cats).map((c,i)=>button('cat',emblem(i+8)+c,c,'chip '+(category===c?'selected':''))).join('')}</div>
- <div class="filterDock">${filterMenu('sort','الترتيب',{stars:'الأكثر نجومًا',updated:'آخر نشاط',new:'مشاريع جديدة',trend:'صاعدة هذا الشهر',downloads:'تنزيلات عينة'},sort)}
+ <div class="filterDock">${filterMenu('sort','الترتيب',{stars:'الأكثر نجومًا',updated:'آخر نشاط',new:'مشاريع جديدة',trend:'صاعدة هذا الشهر',downloads:'الأكثر تنزيلًا'},sort)}
  ${filterMenu('license','الترخيص',{'':'كل التراخيص',mit:'MIT','apache-2.0':'Apache 2','gpl-3.0':'GPL 3'},license)}
  ${filterMenu('compat','التوافق',{0:'كل المستودعات',1:'مرشّحات أوبونتو'},compatible)}
  ${filterMenu('min','تقييمي',{0:'الكل',3:'٣ نجوم فأكثر',4:'٤ نجوم فأكثر',5:'٥ نجوم'},min)}</div>
- <div class="bar resultMeta"><strong id="visibleCount">النتائج</strong><small>${compatible?'فحص الإصدارات يستهلك طلبات إضافية':'اختر حتى ٣ مشاريع للمقارنة'}</small></div></div><div id="live"></div>`
+ <div class="bar resultMeta"><strong id="visibleCount">النتائج</strong><small id="indexMeta">${compatible?'مرشّحات أوبونتو حسب مواضيع المشروع في الفهرس':'اختر حتى ٣ مشاريع للمقارنة'}</small></div></div><div id="live"></div>`
 
- const date=new Date(Date.now()-30*86400000).toISOString().slice(0,10)
  let text=q||'topic:linux'
- const dict={'مونتاج':'video-editor','فيديو':'video','صوت':'audio','موسيقى':'music','ذكاء اصطناعي':'artificial-intelligence','متصفح':'browser','تعديل الصور':'image-editor','تحميل':'downloader','تصميم':'graphics','تسجيل الشاشة':'screen-recorder','ملفات':'file-manager','ملاحظات':'notes','ألعاب':'gaming'}
+ const dict={'مونتاج':'video-editor','فيديو':'video-editor','صوت':'music','موسيقى':'music','ذكاء اصطناعي':'artificial-intelligence','متصفح':'browser','تعديل الصور':'graphics','تصميم':'graphics','ملفات':'file-manager','ملاحظات':'productivity','ألعاب':'gaming','إنتاجية':'productivity','تطوير':'developer-tools','تعليم':'education','قواعد البيانات':'database','موبايل':'android-tools'}
  for(const [k,v] of Object.entries(dict))if(text.includes(k)){text='topic:'+v;break}
- if(license)text+=' license:'+license
- if(sort==='new'||sort==='trend')text+=' created:>'+date
- feed(text,['updated','new'].includes(sort)?'updated':'stars')
+ feed(text,sort,{license,compatible})
 }
 async function detail(r,id){
  const [m,rs]=await Promise.all([api('info',{r}),api('releases',{r,page:1})])
@@ -259,8 +248,8 @@ async function detail(r,id){
  const cat=seed.find(x=>x.id===r)?.cat
  if(cat&&!P.noRecent){P.interests[cat]=(P.interests[cat]||0)+1;save()}
  const rev=P.reviews[r]||{}
- out.innerHTML=`<div class="panel appHero"><div class="bar"><div class="row">${tile(r)}<div><h1 dir="ltr">${esc(r.split('/')[1])}</h1><a class="dim"  href="https://github.com/${esc(r)}">${esc(r)} ↗</a></div></div>${button('fav',P.wish[r]?'♥ محفوظ':'♡ حفظ',r)}</div>
- <p dir="auto" style="margin:18px 0">${esc(m.desc)}</p><div class="row dim">★ ${fmt(m.stars)} · ${esc(m.license||'ترخيص غير محدد')} · ${esc(m.updated?.slice(0,10))} · ${S.host.arch}</div></div>
+ out.innerHTML=`<div class="panel appHero"><div class="bar"><div class="row">${tile(r)}<div><h1 dir="ltr">${esc(r.split('/')[1])}</h1><a class="dim"  href="https://github.com/${esc(r)}">${esc(r)} ↗</a></div></div>${button('fav',P.wish[r]?'♥ محفوظ':'♡ حفظ',r)}${S.library[r]?button('uninstall','إلغاء التثبيت',r,'plain'):''}</div>
+ <p class="heroDesc" dir="auto">${esc(m.desc||'لا يوجد وصف من الناشر لهذا المشروع.')}</p><div class="metaChips"><span>★ ${fmt(m.stars)} نجمة</span><span>الرخصة: ${esc(m.license||'غير محددة')}</span><span>آخر تحديث: ${esc(m.updated?.slice(0,10)||'غير معروف')}</span><span>جهازك: ${esc(S.host.arch)}</span>${(m.topics||[]).slice(0,4).map(t=>`<span dir="ltr">${esc(t)}</span>`).join('')}</div></div>
  ${m.archived||Date.now()-Date.parse(m.updated)>63072000000?'<div class="warn">المستودع مؤرشف أو لم يتلق تحديثًا منذ عامين.</div>':''}
  <div class="tabs">${button('tab','نظرة عامة','overview','chosen')}${button('tab','الإصدارات والملفات','versions')}${button('tab','تقييمي','rating')}</div>
  <div id="overview" class="tabPane"><div id="fastInstall"></div><div id="read" class="panel">${spinner}</div></div><div id="versions" class="panel tabPane" hidden></div>
@@ -273,17 +262,54 @@ async function detail(r,id){
  $('#read').innerHTML=gallery(md,r,m.branch)
  }catch{if(id===seq)$('#read').textContent='README غير متاح'}
 }
+function fileKind(name){
+ const n=name.toLowerCase()
+ if(n.endsWith('.deb'))return{label:'DEB',platform:'ubuntu',badge:'حزمة أوبونتو'}
+ if(n.endsWith('.appimage'))return{label:'AppImage',platform:'ubuntu',badge:'AppImage لأوبونتو'}
+ if(/\.(dmg|pkg)$/.test(n))return{label:n.endsWith('.dmg')?'DMG':'PKG',platform:'macos',badge:'macOS · مش لجهازك'}
+ if(/\.(exe|msi)$/.test(n))return{label:n.endsWith('.exe')?'EXE':'MSI',platform:'windows',badge:'Windows · مش لجهازك'}
+ if(n.endsWith('.apk'))return{label:'APK',platform:'android',badge:'Android · مش لجهازك'}
+ if(n.endsWith('.rpm'))return{label:'RPM',platform:'rpm',badge:'RPM · مش لأوبونتو مباشرة'}
+ if(/\.(zip|tar\.gz|tgz|tar\.xz|7z)$/.test(n))return{label:'أرشيف',platform:'archive',badge:'ملف مضغوط'}
+ return{label:'ملف',platform:'other',badge:'نوع غير مؤكد'}
+}
+function fileRow(x,i,best){
+ const kind=fileKind(x.name),mismatch=architectureMismatch(x.name,S.host.arch)
+ const badges=[`<span class="badge ${kind.platform==='ubuntu'?'ok':'off'}">${kind.badge}</span>`]
+ if(x.score)badges.push(`<span class="badge ok">مطابق لمعمارية جهازك ${esc(S.host.arch)}</span>`)
+ if(mismatch)badges.push(`<span class="badge warnBadge">معمارية مختلفة: ${esc(mismatch)}</span>`)
+ if(x===best)badges.push('<span class="badge ok">المرشّح</span>')
+ return `<div class="file fileRow ${kind.platform==='ubuntu'?'':'notForDevice'}" data-i="${i}">
+  <span class="fileKind" aria-hidden="true">${esc(kind.label)}</span>
+  <div class="fileMain"><b dir="ltr">${esc(x.name)}</b>
+   <div class="fileBadges">${badges.join('')}</div>
+   <p class="fileMeta"><span>الحجم: <bdi>${size(x.size)}</bdi></span><span>التنزيلات: <bdi>${fmt(x.downloads)}</bdi></span><span>بصمة SHA256: ${x.digest?'متوفرة من الناشر':'غير متوفرة'}</span></p></div>
+  <div class="fileActions">${button('download','تنزيل',i,'plain')}${/\.(deb|appimage)$/i.test(x.name)?button('install','تثبيت',i,x===best?'primary':''):''}</div></div>`
+}
 function versions(){
  const a=rels[idx],f=a?.files||[],best=f[0]?.score&&f[0].score!==f[1]?.score?f[0]:null
  const source=button('source','ZIP','zip')+button('source','TAR.GZ','tar')
- $('#fastInstall').innerHTML=`<div class="installBar"><div><strong>${esc(a?.tag||item.branch)} ${a?.beta?'· تجريبي':''}</strong><small dir="ltr">${best?esc(best.name)+' · '+size(best.size):'اختر الملف يدويًا'}</small></div>${best?button('install','تثبيت','0','primary'):button('tab','استعراض الملفات','versions')}</div>`
- $('#versions').innerHTML=`<div class="bar"><h3>الإصدارات</h3>${a?'<select id="version">'+rels.map((x,i)=>`<option value="${i}" ${idx===i?'selected':''}>${esc(x.tag)} ${x.beta?'تجريبي':''}</option>`).join('')+'</select>':'لا توجد إصدارات منشورة'} ${rels.length===rpage*15?button('older','إصدارات أقدم'):''}</div>
- ${a?`<p class="dim">${esc(a.date?.slice(0,10))} · ${fmt(f.reduce((n,x)=>n+x.downloads,0))} تنزيل لأصول هذا الإصدار</p>`:''}
- ${best?`<div class="panel"><b>الملف المرشّح</b><p dir="ltr">${esc(best.name)} · ${size(best.size)}</p>${button('install','تثبيت','0','primary')}</div>`:'<div class="warn">لا يوجد اختيار وحيد موثوق من أسماء الملفات. راجع المعمارية والإصدار يدويًا.</div>'}
- <small>تعمل AppImage بصلاحياتك. قد تنفّذ حزم DEB تعليمات بصلاحيات الجذر. راجع الناشر قبل الموافقة.</small>
- ${a?`<details><summary>سجل التغييرات</summary><pre dir="auto">${esc(a.notes)}</pre></details><h3>الملفات (<span id="fileCount">${f.length}</span>)</h3><div class="filterFiles"><input id="findFile" type="search" placeholder="بحث باسم الملف" aria-label="بحث باسم الملف"><select id="fileType" aria-label="نوع الحزمة"><option value="all">كل الملفات</option><option value="match">مطابق بالاسم</option><option value=".deb">DEB</option><option value=".appimage">AppImage</option></select></div>`:''}
- ${f.map((x,i)=>`<div class="file bar"><div style="max-width:100%"><b dir="ltr">${esc(x.name)}</b>${architectureMismatch(x.name,S.host.arch)?'<small class="archWarn">معمارية مختلفة</small>':''}<br><small>${size(x.size)} · ↓ ${fmt(x.downloads)} · ${x.digest?'SHA256':'بدون بصمة من GitHub'} ${x.score?'· مطابق بالاسم':''}</small></div><div class="row">${button('download','تنزيل',i,'plain')}${/\.(deb|appimage)$/i.test(x.name)?button('install','تثبيت',i):''}</div></div>`).join('')}
- <h2>الكود المصدري</h2><div class="row">${source}</div><details><summary>بناء من المصدر · تجريبي</summary><p>يتطلب Podman. يبني حزمة Python wheel أو مجلد dist لمشاريع npm ذات ملف قفل. الاتصال بالشبكة متاح داخل الحاوية.</p>${button('node','Node.js')} ${button('python','Python')}</details>`
+ // Suitable Ubuntu files first; other platforms' files go last, labelled.
+ const ordered=f.map((x,i)=>[x,i]).sort((p,q)=>
+  (fileKind(p[0].name).platform==='ubuntu'?0:1)-(fileKind(q[0].name).platform==='ubuntu'?0:1)
+  ||q[0].score-p[0].score)
+ const bestKind=best?fileKind(best.name):null
+ $('#fastInstall').innerHTML=`<div class="installBar"><div class="installInfo"><small>${a?(a.beta?'إصدار تجريبي مختار':'الإصدار المختار'):'لا يوجد إصدار منشور'}</small><strong dir="ltr">${esc(a?.tag||item.branch)}</strong><span dir="ltr">${best?esc(best.name)+' · '+size(best.size):'اختر الملف يدويًا من تبويب الإصدارات والملفات'}</span></div>${best?button('install','تثبيت الآن','0','primary'):button('tab','استعراض الملفات','versions')}</div>`
+ $('#versions').innerHTML=`<div class="versionsHead"><div class="bar"><h3>الإصدارات والملفات</h3><div class="row">${a?'<select id="version" dir="ltr" aria-label="اختيار الإصدار">'+rels.map((x,i)=>`<option value="${i}" ${idx===i?'selected':''}>${esc(x.tag)}${x.beta?' (تجريبي)':''}</option>`).join('')+'</select>':'لا توجد إصدارات منشورة'} ${rels.length===rpage*15?button('older','إصدارات أقدم','','plain'):''}</div></div>
+ ${a?`<p class="dim">تاريخ الإصدار: <bdi>${esc(a.date?.slice(0,10)||'غير معروف')}</bdi> · إجمالي تنزيلات ملفاته: <bdi>${fmt(f.reduce((n,x)=>n+x.downloads,0))}</bdi></p>`:''}</div>
+ ${best?`<div class="candidate"><span class="fileKind" aria-hidden="true">${esc(bestKind.label)}</span><div class="fileMain"><small class="candidateLabel">الملف المرشّح لجهازك</small><b dir="ltr">${esc(best.name)}</b>
+  <p class="fileMeta"><span>النوع: ${esc(bestKind.badge)}</span><span>الحجم: <bdi>${size(best.size)}</bdi></span><span>التنزيلات: <bdi>${fmt(best.downloads)}</bdi></span><span>بصمة SHA256: ${best.digest?'متوفرة من الناشر':'غير متوفرة'}</span></p>
+  <p class="candidateWhy">اتّرشح لأن اسمه يطابق معمارية جهازك (${esc(S.host.arch)}) ونوعه مناسب لأوبونتو. الترشيح من اسم الملف بس، راجع الناشر قبل التثبيت.</p></div>
+  ${button('install','تثبيت','0','primary candidateInstall')}</div>`
+ :'<div class="warn">لا يوجد اختيار وحيد موثوق من أسماء الملفات. راجع المعمارية والإصدار يدويًا من القائمة تحت.</div>'}
+ <p class="installWarn"><b>تنبيه قبل التثبيت:</b> ملفات AppImage تعمل بصلاحيات حسابك، أما حزم DEB فقد تنفّذ تعليمات بصلاحيات الجذر أثناء التثبيت. ثبّت بس من ناشر تثق فيه، ووجود المشروع في فهرس المتجر مش ضمان أمان.</p>
+ ${a?`<details><summary>سجل التغييرات</summary><pre dir="auto">${esc(a.notes)}</pre></details>
+ <h3>ملفات الإصدار (<span id="fileCount">${f.length}</span>)</h3>
+ <div class="filterFiles"><input id="findFile" type="search" placeholder="ابحث باسم الملف" aria-label="بحث باسم الملف">
+ <div class="fileChips" role="group" aria-label="تصفية نوع الملف">${[['all','كل الملفات'],['match','المطابقة لجهازي'],['.deb','DEB'],['.appimage','AppImage']].map(([v,label])=>button('fileFilter',label,v,'chip'+(v==='all'?' selected':''))).join('')}</div></div>`:''}
+ <div class="fileList">${ordered.map(([x,i])=>fileRow(x,i,best)).join('')}</div>
+ <div class="sourceBox"><h3>الكود المصدري</h3><p class="dim">نسخة الكود كما نشرها صاحب المشروع، مش ملف تثبيت جاهز.</p><div class="row">${source}</div>
+ <details><summary>بناء من المصدر · تجريبي</summary><p>يتطلب Podman. يبني حزمة Python wheel أو مجلد dist لمشاريع npm ذات ملف قفل. الاتصال بالشبكة متاح داخل الحاوية.</p><div class="row">${button('node','Node.js')}${button('python','Python')}</div></details></div>`
 }
 async function library(id,updates){
  out.innerHTML='<h2>'+nav[page]+'</h2><input id="listSearch" placeholder="ابحث في المكتبة" type="search">'
@@ -296,7 +322,7 @@ async function library(id,updates){
  catch{status+=' · تعذّر الفحص'}
  }
  if(seq!==id)return
- out.insertAdjacentHTML('beforeend',`<div class="panel bar shelfRow"><div><h3 dir="ltr">${esc(r)}</h3>${status}</div><div class="row">${button('detail','الإصدارات',r)} ${button('launch','تشغيل',r,'primary')} ${button('verify','تحقق من التطبيق',r)} ${button('remove','إزالة',r,'plain')}</div><div class="report"></div></div>`)
+ out.insertAdjacentHTML('beforeend',`<div class="panel bar shelfRow"><div><h3 dir="ltr">${esc(r)}</h3>${status}</div><div class="row">${button('detail','الإصدارات',r)} ${button('launch','تشغيل',r,'primary')} ${button('verify','تحقق من التطبيق',r)} ${button('uninstall','إلغاء التثبيت',r,'plain')}</div><div class="report"></div></div>`)
  }
 }
 async function go(a,v='',push=true){
@@ -357,7 +383,7 @@ document.addEventListener('click',async e=>{
  }
  if(a in nav||a==='detail')return go(a,v)
  if(a==='clearHistory'||a==='forget'){
- if(!confirm('مسح '+(v?'هذا السجل':'سجلات العمليات المنتهية')+' فقط؟ ستبقى الملفات والتنزيلات الجارية.'))return
+ if(!await askConfirm({title:'مسح سجل التنزيلات؟',body:'<p>هيتمسح '+(v?'السجل ده':'سجلات العمليات المنتهية')+' بس. الملفات المنزّلة والتنزيلات الجارية هتفضل زي ما هي.</p>',confirmLabel:'مسح السجل',danger:true}))return
  await api('clearHistory',{id:v||null})
  if(page==='jobs')for(const row of document.querySelectorAll('.task'))if(['Done','Failed'].includes(row.dataset.state)&&(!v||row.id==='task'+v))row.remove()
  await refresh();msg('تم مسح السجل')
@@ -366,7 +392,7 @@ document.addEventListener('click',async e=>{
  if(a==='reveal')await api(a,{id:v})
  if(a==='retryJob'){el.disabled=true;await api('retry',{id:v});await refresh();el.disabled=false}
  if(a==='purge'){
- if(!confirm('إزالة OpenShelf وإعداداته وسجلاتك من هذا الحساب؟ سيتم نقل التنزيلات والملفات الخاصة إلى مجلد OpenShelf-files منفصل. برامج DEB الأخرى ستبقى مثبتة.'))return
+ if(!await askConfirm({title:'إزالة OpenShelf نهائيًا؟',body:'<p>هيتشال OpenShelf وإعداداته وسجلاتك من الحساب ده. التنزيلات والملفات الخاصة هتتنقل لمجلد OpenShelf-files منفصل، وبرامج DEB التانية هتفضل مثبتة.</p>',confirmLabel:'إزالة نهائيًا',danger:true}))return
  el.disabled=true;await api('purge')
  }
  if(a==='slide')$('.gallery').scrollBy({left:Number(v)*Math.max(270,$('.gallery').clientWidth*.75),behavior:P.still?'instant':'smooth'})
@@ -379,6 +405,7 @@ document.addEventListener('click',async e=>{
  if(a==='tab'){
  for(const t of document.querySelectorAll('.tabPane'))t.hidden=t.id!==v
  for(const t of document.querySelectorAll('.tabs button'))t.classList.toggle('chosen',t===el)
+ document.getElementById?.(v)?.scrollIntoView?.({block:'start'})
  }
 
  if(a==='clearRecent'){P.recent=[];await save();if(page==='home')go(page,'',false);else msg('تم مسح السجل')}
@@ -416,15 +443,50 @@ document.addEventListener('click',async e=>{
  }
  if(['source','install','download','python','node'].includes(a)){
  const release=rels[idx],file=['install','download'].includes(a)?release.files[Number(v)]:null
- if(a==='download'&&P.confirmDownloads&&!confirm('تنزيل '+file.name+'؟'))return
  const mismatch=file&&architectureMismatch(file.name,S.host.arch)
- if(mismatch&&!confirm('الملف مخصص حسب اسمه لمعمارية '+mismatch+' ومعمارية جهازك '+S.host.arch+'. هل تريد المتابعة؟'))return
- if(a==='install'&&!confirm('تثبيت من '+item.id+'؟\n'+file.name+(file.score?'':'\nتنبيه: لم يتم تأكيد توافق الاسم مع الجهاز.')+'\nوافق فقط إذا كنت تثق بالناشر.'))return
+ if(file&&(a==='install'||(a==='download'&&P.confirmDownloads)||mismatch)){
+  const kind=fileKind(file.name),deb=file.name.toLowerCase().endsWith('.deb')
+  const body=`<div class="confirmApp">${tile(item.id)}<div><b dir="ltr">${esc(item.id.split('/')[1])}</b><small>الناشر: <bdi dir="ltr">${esc(item.id.split('/')[0])}</bdi> · الإصدار: <bdi dir="ltr">${esc(release?.tag||item.branch)}</bdi></small></div></div>
+  <p class="confirmFile" dir="ltr">${esc(file.name)}</p>
+  <p class="fileMeta"><span>النوع: ${esc(kind.badge)}</span><span>الحجم: <bdi>${size(file.size)}</bdi></span><span>بصمة SHA256: ${file.digest?'متوفرة من الناشر وهنقارنها بعد التنزيل':'غير متوفرة من الناشر'}</span></p>
+  ${mismatch?'<p class="confirmWarn">تنبيه: الملف ده مخصص حسب اسمه لمعمارية '+esc(mismatch)+'، ومعمارية جهازك '+esc(S.host.arch)+'.</p>':''}
+  ${a==='install'&&!file.score?'<p class="confirmWarn">تنبيه: توافق اسم الملف مع جهازك مش مؤكد.</p>':''}
+  <p class="confirmWarn">وافق بس لو تثق في الناشر. وجود المشروع في فهرس المتجر وبصمة SHA256 لوحدها مش ضمان أمان.${deb?' حزم DEB ممكن تنفّذ تعليمات بصلاحيات الجذر أثناء التثبيت وتثبّت اعتماديات إضافية.':''}</p>`
+  const ok=await askConfirm({title:a==='install'?'تثبيت التطبيق؟':'تنزيل الملف؟',body,
+   confirmLabel:a==='install'?'تثبيت الآن':'تنزيل الآن',danger:a==='install'})
+  if(!ok)return
+ }
+ if(['python','node'].includes(a)){
+  const ok=await askConfirm({title:'بناء من المصدر؟',body:'<p>هنبني المشروع جوه حاوية Podman معزولة، والشبكة هتكون متاحة لتنزيل الاعتماديات. دي ميزة تجريبية.</p>',confirmLabel:'ابدأ البناء'})
+  if(!ok)return
+ }
  el.disabled=true
  await api('job',{mode:a,r:item.id,name:file?.name,tag:release?.tag||item.branch,page:1+Math.floor(idx/15),zip:v==='zip'})
  await refresh();go('jobs')
  }
- if(['pause','resume','cancel'].includes(a)){
+ if(a==='uninstall'){
+  const plan=await api('uninstallPreview',{r:v})
+  const list=plan.items.map(i=>'<li dir="ltr">'+esc(i.path)+' ('+size(i.size)+')</li>').join('')
+  const uncertain=plan.uncertain.length?'<p>مسارات غير مؤكدة مش هنمسحها بالتخمين:</p><ul>'+plan.uncertain.map(i=>'<li dir="ltr">'+esc(i.path)+' — '+esc(i.reason)+'</li>').join('')+'</ul>':''
+  const ok=await askConfirm({title:'إلغاء تثبيت التطبيق نهائيًا؟',danger:true,confirmLabel:'حذف كامل نهائي',
+   body:'<p>هيتمسح التطبيق <bdi dir="ltr">'+esc(v)+'</bdi> بكل بياناته وكاشه وإعداداته الخاصة، حذف كامل نهائي ما يرجعش. اللي هيتمسح '+plan.items.length+' عنصر بحجم '+size(plan.total_size)+(plan.pkg?'، وحزمة النظام <bdi dir="ltr">'+esc(plan.pkg)+'</bdi> هتتشال بصلاحية النظام من غير مسح تبعيات مشتركة يحتاجها غيره':'')+':</p><ul>'+list+'</ul>'+uncertain+'<p>مستنداتك وملفاتك بره نطاق التطبيق مش هتتمس.</p>'})
+  if(!ok)return
+  el.disabled=true
+  const report=await api('uninstall',{r:v})
+  await refresh()
+  msg('اتمسح '+report.removed.length+' عنصر ('+size(report.total_size)+')'+(report.failed.length?' · تعذّر حذف '+report.failed.length:'')+(report.uncertain.length?' · '+report.uncertain.length+' مسار غير مؤكد اتساب':''))
+  go('library');return
+ }
+ if(a==='dpkgCheck'){
+  const result=await api('dpkgCheck',{id:v})
+  if(result.ok){msg('حالة الحزم سليمة، مفيش تثبيت ناقص');return}
+  const ok=await askConfirm({title:'إصلاح حالة الحزم؟',body:'<p>لقينا حزم تثبيتها ما كملش:</p><pre dir="ltr">'+esc(result.audit)+'</pre><p>الإصلاح الآمن هو تشغيل apt لإكمال التثبيت الناقص بموافقتك، من غير قتل dpkg أو مسح أقفاله.</p>',confirmLabel:'إصلاح آمن الآن',danger:true})
+  if(!ok)return
+  const repaired=await api('dpkgRepair',{id:v})
+  msg(repaired.ok?'اتصلحت حالة الحزم ✓':'لسه في مشكلة، راجع مدير الحزم')
+  await refresh();return
+ }
+ if(['pause','resume','cancel','boost'].includes(a)){
  el.disabled=true
  try{await api(a,{id:v});await refresh()}finally{el.disabled=false}
  }
@@ -436,10 +498,13 @@ document.addEventListener('click',async e=>{
  holder.innerHTML='<strong>'+(result.ok?'✓ اجتاز الفحص':'يحتاج مراجعة')+'</strong><pre dir="auto">'+esc(result.info)+'</pre>'+(!result.ok&&!result.blocked?button('repair','إصلاح بنفس الإصدار',v,'primary'):'')
  }catch(err){holder.textContent=err.message}finally{el.disabled=false}
  }
- if(a==='repair'&&confirm('استعادة ملفات الإصدار المثبت من حزمته الأصلية؟')){
+ if(a==='repair'){
+ if(!await askConfirm({title:'إصلاح التطبيق؟',body:'<p>هنستعيد ملفات الإصدار المثبّت من حزمته الأصلية ونتحقق من بصمتها قبل الاستبدال.</p>',confirmLabel:'إصلاح الآن'}))return
  await api('repair',{r:v});await refresh();go('jobs')
  }
- if(['launch','remove','folder'].includes(a)){await api(a,{r:v});if(a==='remove'){await refresh();go('library')}}
+ if(['launch','remove','folder'].includes(a)){
+ if(a==='remove'&&!await askConfirm({title:'إزالة التطبيق؟',body:'<p>هيتشال <bdi dir="ltr">'+esc(v)+'</bdi> من جهازك. بياناتك الشخصية بره التطبيق مش هتتمس.</p>',confirmLabel:'إزالة',danger:true}))return
+ await api(a,{r:v});if(a==='remove'){await refresh();go('library')}}
  }catch(err){msg(err.message);el.disabled=false}
 })
 $('form').onsubmit=e=>{
@@ -458,7 +523,7 @@ async function start(){
  if(typeof Sound!=="undefined"){Sound.restore(P.sound);window.soundChanged=x=>{P.sound=x;save().catch(()=>{})}}
  P.dark=P.theme!=='light'
  if(typeof ShelfUpdate==='undefined')go('home')
- else ShelfUpdate.init({platform:'ubuntu',version:'1.5.1',state:S.selfUpdate,write:value=>api('selfUpdate',{value}),enter:()=>go('home')})
+ else ShelfUpdate.init({platform:'ubuntu',version:'1.5.2',state:S.selfUpdate,write:value=>api('selfUpdate',{value}),enter:()=>go('home')})
  setInterval(()=>api('ping').catch(()=>{}),45000)
  setInterval(async()=>{if(page==='jobs'||Object.values(S.jobs).some(j=>!['Done','Failed'].includes(j.status)))try{await refresh()}catch{}},900)
 }

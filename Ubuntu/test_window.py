@@ -6,7 +6,7 @@ from desktop import open_window,GLib
 def fixture(request):
     if request['op']=='state':
         return dict(host=shelf.HOST,library={},jobs={},prefs={})
-    if request['op']=='search':return []
+    if request['op']=='explore':return dict(items=[],total=0,generated_at=None)
     return ''
 shelf.dispatch=fixture
 server=shelf.http.server.ThreadingHTTPServer(('127.0.0.1',0),shelf.Handler)

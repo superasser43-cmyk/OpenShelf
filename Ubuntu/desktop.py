@@ -5,7 +5,7 @@ try:
     gi.require_version("WebKit2","4.1")
 except ValueError:
     gi.require_version("WebKit2","4.0")
-from gi.repository import Gtk, WebKit2, GLib
+from gi.repository import Gtk, WebKit2, GLib, Gdk
 
 def open_window(link,active,probe=None,stop=None):
     GLib.set_prgname("openshelf")
@@ -16,6 +16,13 @@ def open_window(link,active,probe=None,stop=None):
     win.set_position(Gtk.WindowPosition.CENTER)
     web=WebKit2.WebView.new_with_context(WebKit2.WebContext.new_ephemeral())
     web.get_settings().set_enable_developer_extras(False)
+    # Opaque view/window background matching the dark theme (#0d1120) so
+    # unpainted tiles during fast scrolling do not flash black.
+    rgba=Gdk.RGBA();rgba.parse("#0d1120")
+    try:web.set_background_color(rgba)
+    except (AttributeError,TypeError):pass
+    css=Gtk.CssProvider();css.load_from_data(b"window{background-color:#0d1120}")
+    Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(),css,Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
     origin=urllib.parse.urlsplit(link).netloc
     def policy(view,decision,kind):
         if kind not in (WebKit2.PolicyDecisionType.NAVIGATION_ACTION,WebKit2.PolicyDecisionType.NEW_WINDOW_ACTION):

@@ -14,11 +14,59 @@ ARCH=sp.check_output(['dpkg','--print-architecture'],text=True).strip()
 OS=platform.freedesktop_os_release()
 GPU=shutil.which('nvidia-smi') and sp.run(['nvidia-smi','-L'],capture_output=True,timeout=8).returncode==0
 HOST=dict(arch=ARCH,system=OS['PRETTY_NAME'],gpu=bool(GPU),build=bool(shutil.which('podman')))
+# Explore/search runs on a ready-made index built server-side by the
+# OpenShelf repository workflow (tools/build_explore_index.py), never on the
+# GitHub Search API from this device: that per-IP quota caused empty
+# category pages with 403 errors.  No account or token is involved; the
+# index is public descriptive metadata only and nothing in it is executed.
+EXPLORE_URL='https://raw.githubusercontent.com/superasser43-cmyk/OpenShelf/HEAD/explore-index.json'
+EXPLORE_MAX_AGE=12*3600
 jobs={}
-queue=concurrent.futures.ThreadPoolExecutor(1)
+class _JobQueue:
+    """Serial job queue with priorities: queued jobs can be boosted."""
+    def __init__(self):
+        self.items=[];self.cond=threading.Condition();self.seq=0
+        threading.Thread(target=self._run,daemon=True).start()
+    def submit(self,fn,j,r,d):
+        with self.cond:
+            self.seq+=1
+            self.items.append([-int(j.get('priority',0)),self.seq,fn,j,r,d])
+            self.cond.notify()
+    def boost(self,job_id):
+        with self.cond:
+            for item in self.items:
+                if item[3].get('id')==job_id:
+                    item[0]=-99;item[3]['priority']=99
+                    return True
+        return False
+    def _run(self):
+        while True:
+            with self.cond:
+                while not self.items:self.cond.wait()
+                self.items.sort(key=lambda x:(x[0],x[1]))
+                _,_,fn,j,r,d=self.items.pop(0)
+            if not j.get('cancel'):
+                fn(j,r,d)
+queue=_JobQueue()
 lock=threading.RLock()
 def check(ok,msg):
     if not ok: raise ValueError(msg)
+install_lock=threading.Lock()
+def _fsync_file(path):
+    try:
+        with Path(path).open('rb') as f:os.fsync(f.fileno())
+    except OSError:pass
+def _atomic_replace(tmp,dest):
+    _fsync_file(tmp)
+    Path(tmp).replace(dest)
+    try:
+        fd=os.open(Path(dest).parent,os.O_RDONLY)
+        try:os.fsync(fd)
+        finally:os.close(fd)
+    except OSError:pass
+def persist_job(j):
+    with lock:
+        db('history',dict(list({**db('history'),j['id']:j}.items())[-80:]))
 def db(key,value=None):
     with lock,sqlite3.connect(HOME/'data.db') as conn:
         conn.execute('create table if not exists data(k text primary key,v text)')
@@ -26,6 +74,28 @@ def db(key,value=None):
             conn.execute('insert or replace into data values(?,?)',(key,json.dumps(value)))
         row=conn.execute('select v from data where k=?',(key,)).fetchone()
         return json.loads(row[0]) if row else {}
+def github_error(e):
+    """Arabic message for a GitHub API failure, with the retry time if known.
+
+    Only used for single-project details/releases now; explore never calls
+    the Search API, so it cannot hit this limit.
+    """
+    headers=getattr(e,'headers',None) or {}
+    limited=e.code in (403,429) and (str(headers.get('X-RateLimit-Remaining'))=='0'
+        or headers.get('Retry-After') or e.code==429)
+    if limited:
+        when=''
+        retry=headers.get('Retry-After')
+        reset=headers.get('X-RateLimit-Reset')
+        try:
+            stamp=time.time()+int(retry) if retry and str(retry).isdigit() else int(reset)
+            when=' جرّب تاني بعد حوالي الساعة '+time.strftime('%H:%M',time.localtime(stamp))+'.'
+        except (TypeError,ValueError,OverflowError,OSError):
+            when=' جرّب تاني بعد شوية.'
+        return 'وصلنا لحد طلبات GitHub المؤقت لبيانات المشروع ده.'+when+' الاستكشاف والبحث شغالين عادي من فهرس المتجر.'
+    if e.code==404:
+        return 'المشروع ده مش موجود على GitHub أو بقى خاص.'
+    return 'GitHub رد بخطأ '+str(e.code)+'، جرّب تاني بعد شوية.'
 def api(path,ttl=900):
     key='cache:'+path
     old=db(key)
@@ -37,7 +107,7 @@ def api(path,ttl=900):
         if GH:req.add_unredirected_header('Authorization',reqauth)
         with net.urlopen(req,timeout=14) as res: data=json.loads(res.read(16000000))
     except net.HTTPError as e:
-        raise ValueError('GitHub '+str(e.code)+(' · API limit or access denied' if e.code in (403,429) else '')) from e
+        raise ValueError(github_error(e)) from e
     db(key,dict(until=time.time()+ttl,data=data))
     return data
 def repo(r):
@@ -45,7 +115,9 @@ def repo(r):
     return 'repos/'+r
 def summary(m):
     return dict(id=m['full_name'],desc=m['description'],stars=m['stargazers_count'],
-        license=(m.get('license') or {}).get('spdx_id'),updated=m['pushed_at'],archived=m['archived'],topics=m.get('topics',[]))
+        license=(m.get('license') or {}).get('spdx_id'),updated=m['pushed_at'],archived=m['archived'],
+        topics=m.get('topics',[]),language=m.get('language'),
+        avatar=(m.get('owner') or {}).get('avatar_url'),created=m.get('created_at'))
 def rank(name,arch=ARCH,version=OS.get('VERSION_ID','')):
     s=name.lower()
     if re.search(r'win32|windows|macos|darwin|android|[\u202a-\u202e\u2066-\u2069]',s):return 0
@@ -74,56 +146,228 @@ def checksum(path):
         while data:=f.read(1048576):h.update(data)
     return h.hexdigest()
 
-def download(link,path,j,limit=8*1024**3,expected=None,digest=None):
-    p=url.urlsplit(link)
-    check(p.scheme=='https' and p.netloc in ('github.com','codeload.github.com'),'Invalid download host')
-    check(not path.exists() and not path.is_symlink(),'Destination exists')
+class _RangeUnsupported(Exception):
+    pass
+
+class _RateLimiter:
+    """Shared token bucket so the optional speed cap covers all segments."""
+    def __init__(self,rate):
+        self.rate=rate or 0
+        self.lock=threading.Lock()
+        self.next_at=0.0
+    def wait(self,nbytes,j):
+        if not self.rate:return
+        with self.lock:
+            now=time.monotonic()
+            start=max(now,self.next_at)
+            self.next_at=start+nbytes/self.rate
+            delay=start-now
+        while delay>0:
+            check(not j.get('cancel'),'Cancelled')
+            step=min(delay,.2)
+            time.sleep(step);delay-=step
+
+def _wait_if_paused(j):
+    while j.get('pause') and not j.get('cancel'):
+        j.update(status='Paused',speed=0)
+        time.sleep(.15)
+    check(not j.get('cancel'),'Cancelled')
+
+def _segment_plan(total,connections):
+    """Adaptive connection count and segment size for work stealing.
+
+    More segments than connections means a slow segment only holds its own
+    small piece while free workers pull the next segments, so the remaining
+    work is redistributed instead of waiting on one straggler.
+    """
+    if connections and connections>0:
+        conn=max(1,min(16,int(connections)))
+    elif total<16*1024**2:conn=4
+    elif total<64*1024**2:conn=8
+    else:conn=16
+    seg=max(512*1024,min(4*1024**2,-(-total//(conn*8))))
+    return conn,seg
+
+def _parts_dir(path,link):
+    key=hashlib.sha256((link+'\n'+path.name).encode()).hexdigest()[:20]
+    return path.parent/('.openshelf-parts-'+key)
+
+def _download_segmented(link,path,j,limit,total,etag,digest,connections,limiter):
+    conn,seg_size=_segment_plan(total,connections)
+    count=-(-total//seg_size)
+    parts=_parts_dir(path,link)
+    parts.mkdir(parents=True,exist_ok=True,mode=0o700)
+    meta_file=parts/'meta.json'
+    meta=dict(total=total,etag=etag,segment_size=seg_size,digest=digest)
+    try:
+        old=json.loads(meta_file.read_text())
+    except (OSError,ValueError):
+        old=None
+    if old!=meta:
+        # A different file/version must never reuse old segments.
+        for stale in parts.glob('seg-*'):stale.unlink(missing_ok=True)
+        _mtmp=parts/'meta.json.tmp';_mtmp.write_text(json.dumps(meta));_atomic_replace(_mtmp,meta_file)
+    def seg_len(i):return min(seg_size,total-i*seg_size)
+    def seg_path(i):return parts/f'seg-{i:06d}.part'
+    done={i for i in range(count)
+          if seg_path(i).is_file() and seg_path(i).stat().st_size==seg_len(i)}
+    progress=dict(bytes=sum(seg_len(i) for i in done),active=0,
+                  started=time.monotonic(),last_t=time.monotonic(),
+                  last_bytes=sum(seg_len(i) for i in done),speed=0)
+    plock=threading.Lock()
+    def report(extra=0):
+        with plock:
+            now=time.monotonic()
+            current=progress['bytes']+extra
+            if now-progress['last_t']>=.25:
+                inst=(current-progress['last_bytes'])/max(.01,now-progress['last_t'])
+                progress['speed']=inst if not progress['speed'] else .6*progress['speed']+.4*inst
+                progress['last_t']=now;progress['last_bytes']=current
+            elapsed=max(.01,now-progress['started'])
+            j.update(status='Paused' if j.get('pause') else 'Downloading',
+                     bytes=current,total=total,speed=int(progress['speed']),
+                     avg_speed=int(current/elapsed),connections=progress['active'])
+    report()
+    pending=[i for i in range(count) if i not in done]
+    pending_lock=threading.Lock()
+    errors=[]
+    def take():
+        with pending_lock:
+            return pending.pop(0) if pending else None
+    def fetch_segment(i):
+        start,end=i*seg_size,i*seg_size+seg_len(i)-1
+        for attempt in range(5):
+            _wait_if_paused(j)
+            tmp=parts/f'seg-{i:06d}.tmp'
+            try:
+                headers={'Range':f'bytes={start}-{end}'}
+                if etag:headers['If-Range']=etag
+                with net.urlopen(net.Request(link,headers=headers),timeout=30) as res:
+                    check(res.url.startswith('https://') or res.url.startswith('http://127.0.0.1'),'HTTPS required')
+                    if getattr(res,'status',200)!=206:
+                        raise _RangeUnsupported('server ignored Range')
+                    meta_h=getattr(res,'headers',{}) or {}
+                    check(meta_h.get('Content-Range','').startswith(f'bytes {start}-{end}/'),
+                          'Invalid partial response')
+                    got=0
+                    with tmp.open('wb') as out:
+                        while True:
+                            _wait_if_paused(j)
+                            block=res.read(262144)
+                            if not block:break
+                            got+=len(block)
+                            check(got<=seg_len(i),'Segment too large')
+                            limiter.wait(len(block),j)
+                            out.write(block)
+                            report(got)
+                check(got==seg_len(i),'Incomplete segment')
+                _atomic_replace(tmp,seg_path(i))
+                with plock:progress['bytes']+=seg_len(i)
+                report()
+                return
+            except _RangeUnsupported:
+                tmp.unlink(missing_ok=True)
+                raise
+            except Exception as exc:
+                tmp.unlink(missing_ok=True)
+                if j.get('cancel') or attempt==4:raise
+                j.update(status='Retrying',attempt=attempt+1)
+                delay=min(8,2**attempt)
+                while delay>0 and not j.get('cancel'):
+                    time.sleep(min(delay,.2));delay-=.2
+    def worker_thread():
+        while not errors:
+            i=take()
+            if i is None:return
+            with plock:progress['active']+=1
+            try:
+                fetch_segment(i)
+            except BaseException as exc:  # surfaced after threads join
+                with plock:errors.append(exc)
+            finally:
+                with plock:progress['active']-=1
+                report()
+    threads=[threading.Thread(target=worker_thread,daemon=True)
+             for _ in range(min(conn,max(1,len(pending))))]
+    for t in threads:t.start()
+    for t in threads:t.join()
+    check(not j.get('cancel'),'Cancelled')
+    if errors:
+        # Completed segments stay on disk: a retry resumes from them.
+        raise errors[0]
+    j.update(status='Checking',speed=0,connections=0)
+    tmp=path.parent/('.part-'+secrets.token_hex(8))
+    try:
+        with tmp.open('wb') as out:
+            for i in range(count):
+                with seg_path(i).open('rb') as seg:
+                    shutil.copyfileobj(seg,out,1048576)
+        check(tmp.stat().st_size==total,'Incomplete file')
+        actual=checksum(tmp)
+        if digest and digest!='sha256:'+actual:
+            shutil.rmtree(parts,ignore_errors=True)
+            raise ConnectionError('SHA256 mismatch')
+        _atomic_replace(tmp,path)
+    finally:
+        tmp.unlink(missing_ok=True)
+    shutil.rmtree(parts,ignore_errors=True)
+    j.update(bytes=total,total=total)
+    return actual
+
+def _download_single(link,path,j,limit,expected,digest,limiter,first=None):
+    """Original single-stream path, also the safe fallback when the server
+    does not support Range (or answers 200 instead of 206)."""
     tmp=path.parent/('.part-'+secrets.token_hex(8))
     failures=0
     etag=None
+    started=time.monotonic();start_bytes=0
     try:
         while True:
-            while j.get('pause') and not j.get('cancel'):
-                j.update(status='Paused',speed=0)
-                time.sleep(.15)
-            check(not j.get('cancel'),'Cancelled')
+            _wait_if_paused(j)
             offset=tmp.stat().st_size if tmp.exists() else 0
             headers={}
             if offset and (etag or digest):
                 headers['Range']=f'bytes={offset}-'
                 if etag:headers['If-Range']=etag
-            j.update(status='Downloading',speed=0)
+            j.update(status='Downloading',speed=0,connections=1)
             try:
-                with net.urlopen(net.Request(link,headers=headers),timeout=24) as res:
-                    check(res.url.startswith('https://'),'HTTPS required')
-                    meta=getattr(res,'headers',{})
+                res=first;first=None
+                if res is None:
+                    res=net.urlopen(net.Request(link,headers=headers),timeout=24)
+                with res:
+                    check(res.url.startswith('https://') or res.url.startswith('http://127.0.0.1'),'HTTPS required')
+                    meta=getattr(res,'headers',{}) or {}
                     if getattr(res,'status',200)==206:
                         check('Range' in headers and meta.get('Content-Range','').startswith(f'bytes {offset}-'),'Invalid partial response')
                     else:offset=0
                     etag=meta.get('ETag')
-                    length=int(meta.get('Content-Length',0))
+                    length=int(meta.get('Content-Length',0) or 0)
                     total=expected or (offset+length if length else 0)
                     check(total<=limit,'File too large')
                     if total:check(shutil.disk_usage(path.parent).free>total-offset,'مساحة التخزين غير كافية')
                     j.update(total=total,bytes=offset)
-                    start=time.monotonic()
+                    start=time.monotonic();start_bytes=offset
                     with tmp.open('ab' if offset else 'wb') as out:
                         while not j.get('pause'):
                             check(not j.get('cancel'),'Cancelled')
                             block=res.read(131072)
                             if not block:break
                             check(out.tell()+len(block)<=limit,'File too large')
+                            limiter.wait(len(block),j)
                             out.write(block)
-                            j.update(bytes=out.tell(),speed=int((out.tell()-offset)/max(.1,time.monotonic()-start)))
+                            elapsed=max(.1,time.monotonic()-start)
+                            j.update(bytes=out.tell(),
+                                     speed=int((out.tell()-offset)/elapsed),
+                                     avg_speed=int((out.tell()-start_bytes)/max(.1,time.monotonic()-started)))
                     if j.get('pause') and (not total or tmp.stat().st_size<total):continue
                 check(not j.get('cancel'),'Cancelled')
                 if total and tmp.stat().st_size!=total:raise ConnectionError('Incomplete file')
-                j.update(status='Checking',speed=0)
+                j.update(status='Checking',speed=0,connections=0)
                 actual=checksum(tmp)
                 if digest and digest!='sha256:'+actual:
                     tmp.unlink()
                     raise ConnectionError('SHA256 mismatch')
-                tmp.replace(path)
+                _atomic_replace(tmp,path)
                 return actual
             except (OSError,http.client.IncompleteRead) as exc:
                 if failures>=2 or getattr(exc,'code',500) in (401,403,404):raise
@@ -131,6 +375,50 @@ def download(link,path,j,limit=8*1024**3,expected=None,digest=None):
                 j.update(status='Retrying',attempt=failures,speed=0)
                 time.sleep(failures)
     finally:tmp.unlink(missing_ok=True)
+
+def download(link,path,j,limit=8*1024**3,expected=None,digest=None):
+    """Download with parallel Range segments when the server supports it.
+
+    This saturates the available line better on large files; it cannot
+    exceed the speed of the user's internet connection.  Falls back to a
+    single stream when Range is unsupported.  Completed segments persist
+    next to the destination, so pausing, closing the app, or a failed
+    segment resumes without re-downloading healthy parts.  Size and
+    SHA256 (when the publisher provides one) are verified before the
+    file is moved into place.
+    """
+    p=url.urlsplit(link)
+    check(p.scheme=='https' and p.netloc in ('github.com','codeload.github.com'),'Invalid download host')
+    check(not path.exists() and not path.is_symlink(),'Destination exists')
+    connections=j.get('connections',0)
+    limiter=_RateLimiter(int(j.get('rate_limit') or 0))
+    threshold=4*1024**2
+    if connections==1 or (expected and expected<threshold):
+        return _download_single(link,path,j,limit,expected,digest,limiter)
+    # Probe Range support with a one-byte request.
+    try:
+        res=net.urlopen(net.Request(link,headers={'Range':'bytes=0-0'}),timeout=24)
+    except (OSError,http.client.IncompleteRead):
+        return _download_single(link,path,j,limit,expected,digest,limiter)
+    meta=getattr(res,'headers',{}) or {}
+    if getattr(res,'status',200)!=206:
+        # Server ignored Range: stream this very response, no waste.
+        return _download_single(link,path,j,limit,expected,digest,limiter,first=res)
+    content_range=meta.get('Content-Range','')
+    total=expected
+    if '/' in content_range and content_range.rsplit('/',1)[1].isdigit():
+        total=int(content_range.rsplit('/',1)[1])
+    etag=meta.get('ETag')
+    res.close()
+    if not total or total<threshold:
+        return _download_single(link,path,j,limit,expected,digest,limiter)
+    check(total<=limit,'File too large')
+    check(shutil.disk_usage(path.parent).free>total,'مساحة التخزين غير كافية')
+    try:
+        return _download_segmented(link,path,j,limit,total,etag,digest,
+                                   connections,limiter)
+    except _RangeUnsupported:
+        return _download_single(link,path,j,limit,expected,digest,limiter)
 
 def baseline(a):
     m=re.search(r'\b[0-9a-f]{64}\b',a.get('proof',''))
@@ -173,7 +461,6 @@ def repair(j,r):
     if a.get('pkg'):
         check(package(path)==(a['pkg'],a['version']) and checksum(path)==wanted,'Package mismatch')
         j['status']='Installing'
-        native('Reinstall original package '+a['pkg']+' '+a['version']+'? Root scripts will run.')
         run(['pkexec','/usr/bin/apt-get','-y','--no-remove','--reinstall','install',str(path)])
     result=verify(a)
     check(result['ok'],result['info'])
@@ -182,8 +469,6 @@ def run(args,timeout=1200):
     p=sp.run(args,capture_output=True,text=True,errors='replace',timeout=timeout)
     check(p.returncode==0,(p.stderr or p.stdout or 'Command failed')[-1800:])
     return p.stdout.strip()
-def native(message):
-    run(['zenity','--question','--no-markup','--title=OpenShelf','--text='+message],300)
 def target():
     check(OS['ID']=='ubuntu' and os.getuid()!=0,'Requires an Ubuntu desktop user')
 def package(path):
@@ -196,25 +481,31 @@ def inspect_image(path):
         int.from_bytes(head[18:20],'little')=={'amd64':62,'arm64':183,'i386':3,'armhf':40,'riscv64':243}.get(ARCH),'Incompatible AppImage')
 def install(path,r,tag,proof):
     target()
+    check(install_lock.acquire(blocking=False),'في عملية تثبيت تانية شغالة، استنى تخلص الأول')
+    try:
+        return _install_locked(path,r,tag,proof)
+    finally:
+        install_lock.release()
+def _install_locked(path,r,tag,proof):
     previous=db('library').get(r,{})
-    info=dict(tag=tag,path=str(path),proof=proof)
+    info=dict(tag=tag,path=str(path),proof=proof,
+        manifest=dict(type='deb' if path.suffix.lower()=='.deb' else 'appimage',
+                      repo=r,tag=tag,file=str(path),created=[str(path)]))
     if path.suffix.lower()=='.deb':
         name,v=package(path)
         check(not previous or previous.get('pkg')==name,'Remove previous format first')
         existing=sp.run(['dpkg-query','-W',name],capture_output=True,text=True)
         check(previous or existing.returncode!=0,'Already managed outside OpenShelf')
         plan=run(['apt-get','-s','--no-remove','install',str(path)])
-        native(f'{r} • {tag}\n{name} {v}\n{proof}\nSystem access including root scripts. Only approve trusted publishers.\n'+plan[-1000:])
         flags=[]
         if previous and sp.run(['dpkg','--compare-versions',v,'lt',previous['version']]).returncode==0:
-            native('Downgrade '+name+' to '+v+'? Older versions can contain security issues.')
             flags=['--allow-downgrades']
         run(['pkexec','/usr/bin/apt-get','-y','--no-remove',*flags,'install',str(path)])
         info.update(pkg=name,version=v)
+        info['manifest'].update(pkg=name,version=v)
     else:
         inspect_image(path)
         check(not previous.get('pkg'),'Remove DEB first')
-        native(f'{r} • {tag}\n{proof}\nAllow executable AppImage? Runs with your user permissions.')
         path.chmod(0o700)
     with lock:
         lib=db('library')
@@ -227,7 +518,6 @@ def build(path,kind,j):
         'python':('python:3.12-slim','python -m pip wheel --no-deps . -w /out')}[kind]
     dest=HOME/('build-'+secrets.token_hex(6))
     dest.mkdir()
-    native('Build source in rootless Podman? Network enabled for dependencies. Output: '+str(dest))
     j['status']='Building'
     run(['podman','run','--rm','--cap-drop=all','--security-opt=no-new-privileges','--pids-limit=256',
          '--memory=2g','--cpus=2','-v',str(path)+':/source.tar.gz:ro','-v',str(dest)+':/out',
@@ -250,16 +540,25 @@ def worker(j,r,d):
             path=folder/('source.'+ext)
             link='https://github.com/'+r+'/archive/'+url.quote(tag,safe='')+'.'+ext
             j['sha256']=download(link,path,j)
+            j.update(status='Downloaded',speed=0,connections=0)
             j['path']=str(path)
             if mode!='source':build(path,mode,j)
+            else:j['result']='downloaded'
         else:
             files=next(x['files'] for x in releases(r,d['page']) if x['tag']==tag)
             a=next(x for x in files if x['name']==d['name'])
             check(not re.search(r'[\x00-\x1f\u202a-\u202e\u2066-\u2069]',a['name']),'Unsafe filename')
             check(Path(a['name']).name==a['name'] and a['name'] not in ('.','..'),'Invalid filename')
             j['total']=a['size']
+            check(shutil.disk_usage(folder).free>a['size']*2,
+                  'مساحة القرص مش كافية للتنزيل والتثبيت بأمان')
             path=folder/a['name']
+            j.update(dest=str(path),expected_size=a['size'],digest=a['digest'])
+            persist_job(j)
             digest=download(a['url'],path,j,expected=a['size'],digest=a['digest'])
+            j.update(status='Downloaded',speed=0,connections=0,bytes=a['size'])
+            persist_job(j)
+            j['status']='Checking'
             check(path.stat().st_size==a['size'],'Size mismatch')
             proof='SHA256 '+digest+' (no publisher digest)'
             if a['digest']:
@@ -275,8 +574,13 @@ def worker(j,r,d):
             else:proof+=' • Publisher signature unchecked'
             j.update(path=str(path),proof=proof,sha256=digest)
             if mode=='install':
+                check(not j.get('cancel'),'Cancelled')
                 j['status']='Installing'
+                persist_job(j)
                 install(path,r,tag,proof)
+                j['result']='installed'
+            else:
+                j['result']='downloaded'
         j['status']='Done'
     except Exception as e:
         if 'path' not in j and 'folder' in locals():shutil.rmtree(folder,ignore_errors=True)
@@ -304,7 +608,6 @@ def purge_store():
     check(HOME==Path.home()/'.local/share/openshelf' and not HOME.is_symlink() and HOME.resolve()==HOME,'Unexpected storage path')
     with lock:
         check(not any(j['status'] not in ('Done','Failed') for j in jobs.values()),'انتظر اكتمال العمليات أو ألغها')
-        native('إزالة OpenShelf نهائيًا وحذف إعداداته وسجلاته؟\nسيتم الاحتفاظ بالتنزيلات وملفات المستخدم والتطبيقات الأخرى في مجلد منفصل داخل مجلدك الشخصي.')
         removing.set()
     try:
         run(['pkexec','/usr/bin/dpkg','--purge','openshelf'])
@@ -368,8 +671,226 @@ def discover(r,deep=False):
 def cache_clear():
     with lock,sqlite3.connect(HOME/'data.db') as c:
         c.execute("DELETE FROM data WHERE k LIKE 'image:%' OR k LIKE 'cache:%'")
+    # Next explore re-downloads the index; the bundled copy covers the gap.
+    (HOME/'explore-index.json').unlink(missing_ok=True)
     return True
 
+def valid_explore_index(data):
+    return isinstance(data,dict) and data.get('version')==1 \
+        and isinstance(data.get('items'),list) and len(data['items'])>=50 \
+        and isinstance(data.get('categories'),list) and len(data['categories'])>=10 \
+        and all(isinstance(x,dict) and re.fullmatch(r'[\w.-]+/[\w.-]+',x.get('id') or '')
+                for x in data['items'][:200])
+
+def _read_explore_index(path):
+    try:
+        data=json.loads(Path(path).read_text(encoding='utf-8'))
+    except (OSError,ValueError):
+        return None
+    return data if valid_explore_index(data) else None
+
+def explore_index(refresh=True):
+    """Last good index: fresh download, else the saved file, else bundled.
+
+    A failed refresh never destroys the saved copy: the download is
+    validated first and swapped in atomically.  The UI shows the index
+    generation date, so a saved copy is never presented as live search.
+    """
+    saved=HOME/'explore-index.json'
+    current=_read_explore_index(saved)
+    fresh=False
+    try:
+        fresh=saved.is_file() and time.time()-saved.stat().st_mtime<EXPLORE_MAX_AGE
+    except OSError:
+        pass
+    if refresh and not fresh:
+        try:
+            req=net.Request(EXPLORE_URL,headers={'User-Agent':'OpenShelf/1.5'})
+            with net.urlopen(req,timeout=10) as res:
+                data=json.loads(res.read(8000000))
+            check(valid_explore_index(data),'فهرس الاستكشاف اللي وصل ناقص')
+            tmp=saved.with_name(saved.name+'.tmp')
+            tmp.write_text(json.dumps(data,ensure_ascii=False),encoding='utf-8')
+            tmp.replace(saved)
+            current=data
+        except (OSError,ValueError):
+            pass  # keep the last good saved/bundled index
+    if current is None:
+        current=_read_explore_index(BASE/'explore-index.json') \
+            or _read_explore_index(BASE.parent/'explore-index.json')
+    check(current is not None,'فهرس الاستكشاف مش متاح دلوقتي، راجع الاتصال وجرّب تاني')
+    return current
+
+def explore_search(index,q='',sort='stars',license='',compatible=0,ids=None,now=None):
+    """Local search/filter/sort over the index.  No network, no Search API."""
+    now=now or time.time()
+    topics_wanted=[];words=[]
+    for token in str(q or '').split():
+        low=token.lower()
+        if low.startswith('topic:'):topics_wanted.append(low[6:])
+        elif low.startswith('license:'):license=license or low[8:]
+        elif low in ('archived:false','fork:false'):continue
+        else:words.append(low)
+    rows=[]
+    for x in index['items']:
+        cats=x.get('categories') or [];topics=x.get('topics') or []
+        if ids is not None and x['id'] not in ids:continue
+        if any(t not in cats and t not in topics for t in topics_wanted):continue
+        if license and (x.get('license') or '').lower()!=license.lower():continue
+        if compatible and 'ubuntu' not in (x.get('platforms') or []):continue
+        if words:
+            hay=' '.join([x['id'],x.get('desc') or '',x.get('language') or '',
+                          ' '.join(topics),' '.join(cats)]).lower()
+            if not all(w in hay for w in words):continue
+        rows.append(x)
+    def stamp(value):
+        try:
+            return time.mktime(time.strptime((value or '')[:19],'%Y-%m-%dT%H:%M:%S'))
+        except (ValueError,OverflowError):
+            return 0
+    if sort in ('new','trend'):
+        rows=[x for x in rows if stamp(x.get('created'))>now-30*86400]
+    keys={'stars':lambda x:(-x.get('stars',0),x['id'].lower()),
+          'updated':lambda x:(-stamp(x.get('updated')),-x.get('stars',0)),
+          'new':lambda x:(-stamp(x.get('created')),-x.get('stars',0)),
+          'trend':lambda x:(-x.get('stars',0),-stamp(x.get('created'))),
+          'downloads':lambda x:(-x.get('downloads',0),-x.get('stars',0))}
+    rows.sort(key=keys.get(sort,keys['stars']))
+    return rows
+
+def explore(d):
+    index=explore_index()
+    ids=d.get('ids')
+    rows=explore_search(index,q=d.get('q',''),sort=d.get('sort','stars'),
+        license=d.get('license',''),compatible=int(d.get('compatible') or 0),
+        ids=set(ids) if isinstance(ids,list) else None)
+    return dict(items=rows,total=len(rows),generated_at=index.get('generated_at'))
+
+
+
+# --- Complete uninstall -------------------------------------------------
+# Only paths that provably belong to the app are deleted: the package
+# itself (apt purge, shared dependencies are left alone), the AppImage
+# file OpenShelf stored, desktop/autostart/icon files that reference it,
+# and exact-name data/cache/config/state directories under the user's XDG
+# roots.  Anything uncertain (symlinks, generic names, paths outside the
+# allowed roots) is reported, never guessed-deleted.  User documents and
+# anything outside the app's own scope are never touched.
+_UNINSTALL_ROOTS=('.config','.cache','.local/share','.local/state')
+_GENERIC_NAMES={'','.','..','config','cache','share','state','applications',
+                'autostart','icons','data','home','user','default','apps'}
+
+def _candidate_names(r,entry):
+    names=set()
+    for raw in ((entry.get('manifest') or {}).get('pkg'),entry.get('pkg'),
+                r.split('/')[-1]):
+        if raw:
+            names.add(raw);names.add(raw.lower())
+    return {n for n in names if n.lower() not in _GENERIC_NAMES
+            and '/' not in n and '\\' not in n}
+
+def _path_size(path):
+    total=0
+    try:
+        if path.is_dir() and not path.is_symlink():
+            for f in path.rglob('*'):
+                if f.is_file() and not f.is_symlink():
+                    total+=f.stat().st_size
+        elif path.exists():
+            total=path.stat().st_size
+    except OSError:
+        pass
+    return total
+
+def uninstall_plan(r):
+    entry=db('library').get(r)
+    check(entry,'التطبيق ده مش مثبّت من OpenShelf')
+    home=Path.home()
+    names=_candidate_names(r,entry)
+    items=[];uncertain=[]
+    def consider(path,kind):
+        path=Path(path)
+        if not path.exists() and not path.is_symlink():
+            return
+        if path.is_symlink():
+            uncertain.append(dict(path=str(path),reason='رابط رمزي، مش هنمسحه بالتخمين'))
+            return
+        try:
+            resolved=path.resolve()
+        except OSError:
+            uncertain.append(dict(path=str(path),reason='تعذّر التحقق من المسار'))
+            return
+        allowed=[(home/root).resolve() for root in _UNINSTALL_ROOTS]+[HOME.resolve()]
+        if not any(resolved==root or root in resolved.parents for root in allowed):
+            uncertain.append(dict(path=str(path),reason='بره نطاق بيانات التطبيق'))
+            return
+        if resolved in allowed or resolved==home.resolve():
+            uncertain.append(dict(path=str(path),reason='مسار عام'))
+            return
+        if any(item['path']==str(path) for item in items):
+            return
+        items.append(dict(path=str(path),kind=kind,size=_path_size(path)))
+    # The stored package file itself (AppImage, or the downloaded DEB copy).
+    if entry.get('path'):
+        consider(entry['path'],'package-file')
+    # Exact-name data/cache/config/state directories.
+    for root_name in _UNINSTALL_ROOTS:
+        for name in names:
+            consider(home/root_name/name,'data')
+    # Desktop/autostart entries and icons that belong to the app.
+    for folder in (home/'.local/share/applications',home/'.config/autostart'):
+        if folder.is_dir():
+            for f in folder.glob('*.desktop'):
+                if f.stem in names:
+                    consider(f,'desktop')
+                else:
+                    try:
+                        text=f.read_text(errors='replace')[:4000]
+                    except OSError:
+                        continue
+                    if entry.get('path') and entry['path'] in text:
+                        consider(f,'desktop')
+    icons=home/'.local/share/icons'
+    if icons.is_dir():
+        for f in icons.iterdir():
+            if f.is_file() and f.stem in names:
+                consider(f,'icon')
+    return dict(repo=r,pkg=entry.get('pkg'),
+                type=(entry.get('manifest') or {}).get('type')
+                     or ('deb' if entry.get('pkg') else 'appimage'),
+                items=items,uncertain=uncertain,
+                total_size=sum(i['size'] for i in items))
+
+def uninstall_app(r):
+    target()
+    check(install_lock.acquire(blocking=False),'في عملية تثبيت تانية شغالة')
+    try:
+        plan=uninstall_plan(r)
+        removed=[];failed=[]
+        if plan['type']=='deb' and plan['pkg']:
+            # Purge only this package; shared dependencies stay for others.
+            run(['pkexec','/usr/bin/apt-get','-y','purge',plan['pkg']],1200)
+            removed.append(dict(path='حزمة النظام '+plan['pkg'],kind='deb-purge'))
+        for item in plan['items']:
+            path=Path(item['path'])
+            try:
+                if path.is_dir() and not path.is_symlink():
+                    shutil.rmtree(path)
+                else:
+                    path.unlink(missing_ok=True)
+                removed.append(item)
+                parent=path.parent
+                if HOME.resolve() in parent.resolve().parents and parent.is_dir() \
+                        and not any(parent.iterdir()):
+                    parent.rmdir()
+            except OSError as e:
+                failed.append(dict(path=item['path'],error=str(e)))
+        with lock:
+            lib=db('library');lib.pop(r,None);db('library',lib)
+        return dict(removed=removed,failed=failed,uncertain=plan['uncertain'],
+                    total_size=sum(i.get('size',0) for i in removed))
+    finally:
+        install_lock.release()
 
 def dispatch(d):
     op=d['op']
@@ -386,13 +907,20 @@ def dispatch(d):
         return True
     if op=='retry':
         entry={**db('history'),**jobs}[d['id']]
-        check(entry['status']=='Failed' and entry.get('request'),'لا يوجد طلب محفوظ')
+        check(entry['status'] in ('Failed','Interrupted') and entry.get('request'),'لا يوجد طلب محفوظ')
         d=dict(entry['request'])
         op='job'
 
     if op=='selfUpdate':return db('selfUpdate',d['value'])
     if op=='state':
-        with lock:return dict(host=HOST,selfUpdate=db('selfUpdate'),library=db('library'),jobs={k:v.copy() for k,v in {**db('history'),**jobs}.items()},prefs=db('prefs'))
+        with lock:
+            merged={k:v.copy() for k,v in db('history').items()}
+            for k,v in merged.items():
+                if k not in jobs and v.get('status') in ('Queued','Downloading','Paused','Retrying','Downloaded','Checking','Installing','Building'):
+                    v['interrupted_install']=v.get('status')=='Installing'
+                    v['status']='Interrupted';v['speed']=0;v['connections']=0
+            merged.update({k:v.copy() for k,v in jobs.items()})
+            return dict(host=HOST,selfUpdate=db('selfUpdate'),library=db('library'),jobs=merged,prefs=db('prefs'))
     if op=='ping':return True
     if op=='save':return db('prefs',d['prefs'])
     if op in ('pause','resume'):
@@ -401,14 +929,41 @@ def dispatch(d):
         j['pause']=op=='pause'
         return True
     if op=='cancel':
-        jobs[d['id']]['cancel']=True
+        j=jobs[d['id']]
+        check(j['status'] not in ('Installing','Checking'),
+              'التثبيت بدأ فعلًا ومينفعش نلغيه بأمان دلوقتي. استنى يخلص، ولو وقف هنعرض إصلاح آمن.')
+        j['cancel']=True
         return True
+    if op=='dpkgCheck':
+        # Read-only diagnosis after an interrupted DEB install.  We never
+        # kill dpkg and never delete its lock files by hand.
+        audit=sp.run(['dpkg','--audit'],capture_output=True,text=True,timeout=60)
+        sim=sp.run(['apt-get','-s','-f','install'],capture_output=True,text=True,timeout=120)
+        return dict(audit=(audit.stdout+audit.stderr).strip()[:2000],
+                    simulation=(sim.stdout+sim.stderr).strip()[-2000:],
+                    ok=not (audit.stdout+audit.stderr).strip())
+    if op=='dpkgRepair':
+        target()
+        check(install_lock.acquire(blocking=False),'في عملية تثبيت تانية شغالة')
+        try:
+            run(['pkexec','/usr/bin/apt-get','-f','install'],1200)
+        finally:
+            install_lock.release()
+        audit=sp.run(['dpkg','--audit'],capture_output=True,text=True,timeout=60)
+        return dict(ok=not (audit.stdout+audit.stderr).strip(),
+                    audit=(audit.stdout+audit.stderr).strip()[:2000])
+    if op=='boost':
+        return queue.boost(d['id'])
     if op=='folder':
         sp.Popen(['xdg-open',str(HOME)])
         return True
-    if op=='search':
-        params=url.urlencode(dict(q=d['q']+' archived:false fork:false',sort=d['sort'],per_page=max(24,min(96,int(d.get('count',72)))),page=int(d['page'])))
-        return [summary(x) for x in api('search/repositories?'+params)['items']]
+    if op=='uninstallPreview':
+        return uninstall_plan(d['r'])
+    if op=='uninstall':
+        return uninstall_app(d['r'])
+    if op=='explore':
+        # Local index only; there is deliberately no Search API operation.
+        return explore(d)
     r=d['r']
     base=repo(r)
     if op=='info':
@@ -426,7 +981,12 @@ def dispatch(d):
         with lock:
             check(not removing.is_set(),'Closing')
             key=secrets.token_hex(6)
-            jobs[key]=dict(request=d,id=key,r=r,tag=d['tag'],name=d.get('name') or d['mode'],status='Queued',bytes=0)
+            prefs=db('prefs')
+            jobs[key]=dict(request=d,id=key,r=r,tag=d['tag'],name=d.get('name') or d['mode'],
+                status='Queued',bytes=0,connections=int(prefs.get('downloadConnections') or 0),
+                rate_limit=int(prefs.get('downloadRateLimit') or 0),
+                priority=1 if d['mode']=='install' else 0)
+            db('history',dict(list({**db('history'),key:jobs[key]}.items())[-80:]))
         queue.submit(worker,jobs[key],r,d)
         return key
     target()
@@ -434,7 +994,6 @@ def dispatch(d):
         lib=db('library')
         a=lib[r]
         if op=='remove':
-            native('Remove '+r+' '+a.get('pkg','AppImage')+'?')
             if 'pkg' in a:
                 plan=run(['apt-get','-s','remove',a['pkg']])
                 check(sum(line.startswith('Remv ') for line in plan.splitlines())==1,'Review dependencies manually')

@@ -5,7 +5,6 @@ import shelf as s
 
 def mock(path,*args):
     m=dict(full_name='studio/test',description='test <b>description</b>',stargazers_count=199,archived=False,pushed_at='2026-10-11')
-    if path.startswith('search'):return {'items':[m]}
     if path.endswith('/readme'): return dict(content='SGVsbG8=')
     if '/releases?' in path:
         return [dict(tag_name='v'+str(i),draft=False,prerelease=False,published_at='2026',body='Changelog',

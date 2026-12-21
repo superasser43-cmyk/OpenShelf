@@ -13,7 +13,7 @@ const knownIcons={
 }
 function tile(r){
  const file=knownIcons[r]
- const image=file&&!P.hideImages?`<img loading="lazy" alt="صورة من مستودع ${esc(r)}" src="https://raw.githubusercontent.com/${esc(r)}/HEAD/${esc(file)}">`:''
+ const image=file&&!P.hideImages?`<img loading="lazy" decoding="async" alt="صورة من مستودع ${esc(r)}" src="https://raw.githubusercontent.com/${esc(r)}/HEAD/${esc(file)}">`:''
  return `<div class="tile neutral" data-repo="${esc(r)}" title="رمز مستودع عام" role="img" aria-label="رمز مستودع عام"><svg viewBox="0 0 24 24" width="25" height="25" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7l-5 5 5 5m8-10 5 5-5 5M14 4l-4 16"/></svg>${image}</div>`
 }
 document.addEventListener('error',e=>{
@@ -54,6 +54,8 @@ function settings(){
  ${toggle('noAvatar','إخفاء صور الناشرين','اعرض صور المستودعات فقط',P.noAvatar)}
  ${toggle('noRecent','تصفّح خاص محليًا','لا تضف مشاهدات جديدة لسجل الترشيحات',P.noRecent)}
  ${toggle('confirmDownloads','تأكيد كل تنزيل','اسألني قبل تنزيل ملفات الإصدارات',P.confirmDownloads)}
+ <div class="pref"><div><b>سرعة التحميل</b><small>تقسيم الملف الكبير على اتصالات متوازية لتشبيع سرعة خطك المتاحة، من غير تجاوزها</small></div><select id="downloadConnections">${[[0,'أقصى سرعة (تلقائي حتى 16)'],[16,'16 اتصال'],[8,'8 اتصالات'],[4,'4 اتصالات'],[1,'اتصال واحد']].map(([v,label])=>`<option value="${v}" ${(P.downloadConnections||0)==v?'selected':''}>${label}</option>`).join('')}</select></div>
+ <div class="pref"><div><b>حد سرعة التحميل</b><small>اختياري، عشان التحميل ما يخنقش باقي استخدامك للنت</small></div><select id="downloadRateLimit">${[[0,'بدون حد'],[1048576,'1 MB/s'],[5242880,'5 MB/s'],[10485760,'10 MB/s'],[26214400,'25 MB/s']].map(([v,label])=>`<option value="${v}" ${(P.downloadRateLimit||0)==v?'selected':''}>${label}</option>`).join('')}</select></div>
  </div>
  <h2>البيانات والتخزين</h2><div class="prefBox">
  ${action('clearHistory','سجل التنزيلات','اترك الملفات والعمليات النشطة كما هي','مسح')}
@@ -62,11 +64,14 @@ function settings(){
  ${action('folder','مجلد التنزيلات','عرض الملفات المحفوظة على جهازك','فتح ↗')}
  ${action('clearRecent','سجل المشاهدات','إزالة المشاريع من قسم شاهدتها مؤخرًا','مسح')}
  ${action('reset','التوصيات','تصفير اهتمامات التصنيفات مع الاحتفاظ بالمفضلة','إعادة ضبط')}</div></div>
- <div><h2>حول المتجر</h2><div class="prefBox about"><img src="/logo.png" width="72" alt=""><h2>OpenShelf</h2><small>1.5.1 · 0BSD</small><hr>
+ <div><h2>حول المتجر</h2><div class="prefBox about"><img src="/logo.png" width="72" alt=""><h2>OpenShelf</h2><small>1.5.2 · 0BSD</small><hr>
  <b dir="ltr">${esc(S.host.system)} · ${esc(S.host.arch)}</b><p>Podman · ${S.host.build?'متاح':'غير متاح'}</p><p>NVIDIA · ${S.host.gpu?'متاح':'لم يُكتشف'}</p></div>
  <h2>مصدر الصور</h2><div class="prefBox about">${tile('example/repository')}<p>رمز الكود يعني أن البطاقة بلا صورة معروضة. صورة المستودع قد تكون مستنتجة من اسم الملف. تظهر علامة «ناشر» على صورة الحساب. راجع اسم المالك والمستودع قبل التثبيت، فالصورة لا تثبت هوية الناشر.</p></div><h2>إزالة المتجر</h2><div class="prefBox danger">${action("purge","إزالة OpenShelf","إزالة الحزمة والبيانات المحلية مع الاحتفاظ بملفاتك","إزالة")}</div></div></div></div>`
 }
-const statusLabel=j=>({Checking:'فحص سلامة الملف',Paused:'متوقف مؤقتًا',Retrying:'إعادة المحاولة',Downloading:'تنزيل',Queued:'في الانتظار',Installing:'تثبيت',Building:'بناء',Done:'اكتمل',Failed:'تعذّر الإكمال'}[j.status]||j.status)
+const ACTIVE_STATES=['Queued','Downloading','Paused','Retrying','Downloaded','Checking','Installing','Building']
+const statusLabel=j=>j.status==='Done'
+ ?(j.result==='installed'||j.request?.mode==='install'?'تم التثبيت ✓':'اكتمل التنزيل ✓')
+ :({Checking:'جارٍ التحقق من الحجم والبصمة',Paused:'متوقف مؤقتًا',Retrying:'إعادة محاولة التنزيل',Downloading:'جارٍ التنزيل',Downloaded:'اكتمل التنزيل',Queued:'في الانتظار',Installing:'جارٍ التثبيت',Building:'جارٍ البناء من المصدر',Failed:'فشل',Interrupted:'انقطع — قابل للاستكمال'}[j.status]||j.status)
 function progress(j){
  if(['Done','Failed'].includes(j.status))return ''
  const n=j.total?Math.min(100,Math.floor(j.bytes*100/j.total)):0
@@ -84,20 +89,31 @@ document.addEventListener('keydown',e=>{
  if(e.key==='Escape')$('aside').classList.remove('open')
  if(e.key==='Enter'&&e.target.matches('article.card'))e.target.click()
 })
-function filterAssets(e){
- if(!['findFile','fileType'].includes(e.target.id))return
- const q=$('#findFile').value.trim().toLowerCase(),type=$('#fileType').value
+let fileFilterType='all'
+function applyFileFilter(){
+ const q=($('#findFile')?.value||'').trim().toLowerCase()
  let total=0
- document.querySelectorAll('#versions .file').forEach((row,i)=>{
- const x=rels[idx].files[i],name=x.name.toLowerCase()
- const match=name.includes(q)&&(type==='all'||(type==='match'?x.score>0:name.endsWith(type)))
+ document.querySelectorAll('#versions .file').forEach(row=>{
+ const x=rels[idx].files[Number(row.dataset.i)],name=x.name.toLowerCase()
+ const match=name.includes(q)&&(fileFilterType==='all'||(fileFilterType==='match'?x.score>0:name.endsWith(fileFilterType)))
  row.hidden=!match
  if(match)total++
  })
- $('#fileCount').textContent=String(total)
+ const count=$('#fileCount')
+ if(count)count.textContent=String(total)
+}
+function filterAssets(e){
+ if(e.target.id!=='findFile')return
+ applyFileFilter()
 }
 document.addEventListener('input',filterAssets)
-document.addEventListener('change',filterAssets)
+document.addEventListener('click',e=>{
+ const chip=e.target.closest?.('[data-a=fileFilter]')
+ if(!chip)return
+ fileFilterType=chip.dataset.v
+ for(const c of document.querySelectorAll('[data-a=fileFilter]'))c.classList.toggle('selected',c===chip)
+ applyFileFilter()
+})
 
 const iconQueue=[],iconMemo=new Map()
 let iconBusy=0
@@ -148,13 +164,71 @@ if(typeof IntersectionObserver!=='undefined'){
  if(b?.dataset.repo&&!e.target.onerror)watch.observe(b)
  },true)
 }
-function formatted(md){
- return md.split('\n').slice(0,240).map(line=>{
- const text=esc(line.replace(/!\[[^\]]*\]\([^)]*\)/g,'').replace(/<[^>]+>/g,'').replace(/\[([^\]]+)\]\([^)]+\)/g,'$1').trim()).replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/`([^`]+)`/g,'<code>$1</code>')
- if(!text)return ''
- if(/^#+ /.test(text))return '<h3>'+text.replace(/^#+ /,'')+'</h3>'
- return '<p>'+text.replace(/^[-*] /,'• ')+'</p>'
- }).join('')
+function mdInline(text,r,branch){
+ let s=esc(text)
+ s=s.replace(/`([^`]+)`/g,'<code>$1</code>')
+ s=s.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g,(m,label,url)=>{
+  let href=''
+  if(/^https:\/\//i.test(url))href=url
+  else if(r&&!/^(?:[a-z]+:|\/\/|#)/i.test(url))href='https://github.com/'+r+'/blob/'+(branch||'HEAD')+'/'+url.replace(/^\.\//,'')
+  return href?'<a href="'+href+'" dir="auto">'+label+'</a>':label
+ })
+ s=s.replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>').replace(/(^|[^*])\*([^*\n]+)\*/g,'$1<i>$2</i>')
+ return s
+}
+const MD_ALERTS={NOTE:'ملحوظة',TIP:'نصيحة',IMPORTANT:'مهم',WARNING:'تحذير',CAUTION:'تنبيه'}
+function formatted(md,r,branch){
+ const lines=String(md||'').replace(/\r/g,'').split('\n').slice(0,600)
+ const out=[];let para=[],list=null,quote=[],code=null
+ const flushPara=()=>{if(para.length){out.push('<p dir="auto">'+mdInline(para.join(' '),r,branch)+'</p>');para=[]}}
+ const flushList=()=>{if(list){out.push('<'+list.tag+'>'+list.items.map(x=>'<li dir="auto">'+mdInline(x,r,branch)+'</li>').join('')+'</'+list.tag+'>');list=null}}
+ const flushQuote=()=>{
+  if(!quote.length)return
+  const first=quote[0].match(/^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*(.*)$/i)
+  if(first){
+   const body=[first[2],...quote.slice(1)].filter(Boolean).join(' ')
+   out.push('<div class="mdAlert '+first[1].toLowerCase()+'" dir="auto"><b>'+MD_ALERTS[first[1].toUpperCase()]+'</b>'+(body?'<p dir="auto">'+mdInline(body,r,branch)+'</p>':'')+'</div>')
+  }else out.push('<blockquote dir="auto">'+quote.map(x=>'<p dir="auto">'+mdInline(x,r,branch)+'</p>').join('')+'</blockquote>')
+  quote=[]
+ }
+ const flush=()=>{flushPara();flushList();flushQuote()}
+ for(let i=0;i<lines.length;i++){
+  let line=lines[i].replace(/!\[[^\]]*\]\([^)]*\)/g,'').replace(/<\/?[a-z][^>]*>/gi,'')
+  const t=line.trim()
+  if(code!==null){
+   if(/^```/.test(t)){out.push('<pre dir="ltr"><code>'+esc(code.join('\n'))+'</code></pre>');code=null}
+   else code.push(lines[i])
+   continue
+  }
+  if(/^```/.test(t)){flush();code=[];continue}
+  if(!t){flush();continue}
+  if(/^([-*_])(\s*\1){2,}$/.test(t)){flush();out.push('<hr>');continue}
+  const h=t.match(/^(#{1,6})\s+(.*)$/)
+  if(h){flush();const lvl=Math.min(3+h[1].length-1,5);out.push('<h'+lvl+' dir="auto">'+mdInline(h[2].replace(/\s+#*$/,''),r,branch)+'</h'+lvl+'>');continue}
+  if(/^(=+|-+)$/.test(t)&&para.length){const text=para.join(' ');para=[];flushList();flushQuote();out.push('<h3 dir="auto">'+mdInline(text,r,branch)+'</h3>');continue}
+  if(/^>\s?/.test(t)){flushPara();flushList();quote.push(t.replace(/^>\s?/,''));continue}
+  if(t.startsWith('|')&&/^\|?[\s:|-]+\|?$/.test((lines[i+1]||'').trim())&&(lines[i+1]||'').includes('-')){
+   flush()
+   const cells=x=>x.trim().replace(/^\||\|$/g,'').split('|').map(c=>c.trim())
+   const head=cells(t);i+=2;const rows=[]
+   while(i<lines.length&&lines[i].trim().startsWith('|'))rows.push(cells(lines[i++]))
+   i--
+   out.push('<div class="mdTable"><table><thead><tr>'+head.map(c=>'<th dir="auto">'+mdInline(c,r,branch)+'</th>').join('')+'</tr></thead><tbody>'+rows.map(row=>'<tr>'+head.map((_,j)=>'<td dir="auto">'+mdInline(row[j]||'',r,branch)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>')
+   continue
+  }
+  const li=t.match(/^[-*+]\s+(.*)$/),ol=t.match(/^\d+[.)]\s+(.*)$/)
+  if(li||ol){
+   flushPara();flushQuote()
+   const tag=ol?'ol':'ul'
+   if(!list||list.tag!==tag){flushList();list={tag,items:[]}}
+   list.items.push((li||ol)[1].replace(/^\[[ xX]\]\s*/,''))
+   continue
+  }
+  flushList();flushQuote();para.push(t)
+ }
+ if(code!==null)out.push('<pre dir="ltr"><code>'+esc(code.join('\n'))+'</code></pre>')
+ flush()
+ return out.join('')
 }
 function gallery(md,r,branch){
  const links=[...md.matchAll(/!\[[^\]]*\]\(([^ )]+)|<img[^>]+src=["']([^"']+)|https:\/\/(?:www\.)?(?:youtube\.com\/watch\?v=|youtu\.be\/)[\w-]+/gi)].map(x=>x[1]||x[2]||x[0])
@@ -165,10 +239,12 @@ function gallery(md,r,branch){
  if(u.protocol!=='https:')return ''
  if(['youtube.com','www.youtube.com','youtu.be'].includes(u.hostname))return `<a class="videoBox" href="${esc(u.href)}"><b>▶</b>شاهد الفيديو على YouTube</a>`
  if(!['github.com','raw.githubusercontent.com','user-images.githubusercontent.com'].includes(u.hostname))return ''
- return `<button class="shot" data-a="zoom" data-v="${esc(u.href)}"><img loading="lazy" alt="لقطة من المشروع" src="${esc(u.href)}"></button>`
+ return `<button class="shot" data-a="zoom" data-v="${esc(u.href)}"><img loading="lazy" decoding="async" alt="لقطة من المشروع" src="${esc(u.href)}"></button>`
  }catch{return ''}
  }).join('')
- return (media?`<div class="bar"><h3>من صفحة المشروع</h3><div class="row">${button('slide','→','1')}${button('slide','←','-1')}</div><div class="gallery">${media}</div>`:'')+'<div class="readText" dir="auto">'+formatted(md)+'</div><details><summary>ملف README الأصلي</summary><pre dir="auto">'+esc(md)+'</pre></details>'
+ const count=(media.match(/class="(?:shot|videoBox)"/g)||[]).length
+ const arrows=count>1?`<div class="row galleryNav"><button data-a="slide" data-v="-1" title="الصورة السابقة" aria-label="الصورة السابقة">→ السابق</button><button data-a="slide" data-v="1" title="الصورة التالية" aria-label="الصورة التالية">التالي ←</button></div>`:''
+ return `<div class="bar readHead"><h3>من صفحة المشروع</h3><div class="row">${arrows}<a class="btn plain" href="https://github.com/${esc(r)}#readme">README على GitHub ↗</a></div></div>`+(media?`<div class="gallery">${media}</div>`:'')+'<div class="readText">'+formatted(md,r,branch)+'</div><details><summary>عرض نص README الخام</summary><pre dir="auto">'+esc(md)+'</pre></details>'
 }
 function filterList(){
  const input=$('#listSearch')
@@ -184,6 +260,8 @@ document.addEventListener('input',e=>{if(e.target.id==='listSearch')filterList()
 document.addEventListener('change',async e=>{
  if(e.target.id==='jobState')filterList()
  if(e.target.id==='batch'){P.batch=Number(e.target.value);await save();msg('تم حفظ حجم الدفعة')}
+ if(e.target.id==='downloadConnections'){P.downloadConnections=Number(e.target.value);await save();msg('تم حفظ إعداد سرعة التحميل')}
+ if(e.target.id==='downloadRateLimit'){P.downloadRateLimit=Number(e.target.value);await save();msg('تم حفظ حد سرعة التحميل')}
 })
 function rate(n){
  $('#score').value=n
@@ -193,28 +271,22 @@ function rate(n){
 async function readyApps(id){
  const holder=$('#readyApps')
  if(!holder||!document.createElement)return
- const ready=[]
- const ids=[0,10,7,13,8,11,15,5]
- for(let i=0;i<ids.length;i+=2){
- if(seq!==id)return
- await Promise.all(ids.slice(i,i+2).map(async index=>{
- const app=seed[index]
+ // From the explore index only: no per-app release requests on the home page.
  try{
- const release=(await api('releases',{r:app.id,page:1})).find(x=>!x.beta)
- const f=release?.files.find(x=>x.score>0)
- if(f)ready.push({...app,cat:release.tag+' · '+(f.name.toLowerCase().endsWith('.deb')?'DEB':'AppImage')})
- }catch{}
- }))
+ const ids=[0,10,7,13,8,11,15,5].map(i=>seed[i].id)
+ const data=await api('explore',{ids,sort:'stars'})
  if(seq!==id)return
- if(ready.length>=3)break
- }
- if(ready.length)holder.innerHTML='<div class="bar"><h2>حزم مرشّحة لجهازك</h2><small>'+esc(S.host.arch)+' · مطابقة حسب اسم الملف</small></div>'+grid(ready.slice(0,3))
+ const byId=new Map(data.items.map(x=>[x.id,x]))
+ const ready=ids.map(x=>byId.get(x)).filter(x=>x&&(x.platforms||[]).includes('ubuntu'))
+   .map(x=>({...seed.find(a=>a.id===x.id),...x,cat:'مرشّح لأوبونتو'}))
+ if(ready.length)holder.innerHTML='<div class="bar"><h2>تطبيقات مرشّحة لجهازك</h2><small>'+esc(S.host.arch)+' · من فهرس الاستكشاف، راجع الإصدار قبل التثبيت</small></div>'+grid(ready.slice(0,3))
+ }catch{}
 }
 function updateTransfers(){
  const btn=$('#miniTransfer')
  if(!btn||!S)return
  const all=Object.values(S.jobs)
- const live=all.filter(j=>!['Done','Failed'].includes(j.status))
+ const live=all.filter(j=>ACTIVE_STATES.includes(j.status))
  const j=live.find(j=>j.status!=='Queued')||live[0]
  btn.hidden=!j||page==='jobs'
  if(j){
@@ -224,10 +296,10 @@ function updateTransfers(){
  }
  const summary=$('#transferSummary')
  if(summary&&page==='jobs'){
- const counts=[live.length,all.filter(x=>x.status==='Done').length,all.filter(x=>x.status==='Failed').length]
+ const counts=[live.length,all.filter(x=>x.status==='Done').length,all.filter(x=>['Failed','Interrupted'].includes(x.status)).length]
  if(summary.dataset&&summary.dataset.count!==counts.join()){
  summary.dataset.count=counts.join()
- summary.innerHTML=counts.map((n,i)=>'<div>'+emblem([5,8,4][i])+'<b>'+n+'</b><small>'+['في الطابور والنقل','مكتملة','متعثرة أو ملغاة'][i]+'</small></div>').join('')
+ summary.innerHTML=counts.map((n,i)=>'<div>'+emblem([5,8,4][i])+'<b>'+n+'</b><small>'+['جارية الآن','مكتملة','متعثرة أو منقطعة'][i]+'</small></div>').join('')
  }
  }
 }
@@ -248,3 +320,38 @@ function speedPlot(row,j){
  const points=values.map((n,i)=>[(28-values.length+i)*4,28-Math.round(25*n/peak)].join(',')).join(' ')
  line.setAttribute('points',points)
 }
+
+// Internal Arabic RTL confirmation dialog.  Replaces every native
+// window.confirm/alert/prompt so no "JavaScript - http://127.0.0.1"
+// browser dialog can ever appear.  Esc and backdrop click cancel, focus is
+// trapped inside, and dangerous actions start focused on «إلغاء».
+function askConfirm({title,body='',confirmLabel='تأكيد',cancelLabel='إلغاء',danger=false,icon=''}={}){
+ return new Promise(resolve=>{
+ const dlg=document.createElement('dialog')
+ dlg.className='confirmDialog'+(danger?' danger':'')
+ dlg.setAttribute('aria-label',title)
+ dlg.innerHTML=`<div class="confirmHead">${icon}<h2>${esc(title)}</h2></div><div class="confirmBody">${body}</div><div class="confirmActions"><button type="button" class="plain" data-confirm="cancel">${esc(cancelLabel)}</button><button type="button" class="${danger?'dangerBtn':'primary'}" data-confirm="ok">${esc(confirmLabel)}</button></div>`
+ document.body.append(dlg)
+ let done=false
+ const finish=value=>{if(done)return;done=true;try{dlg.close()}catch{}dlg.remove();resolve(value)}
+ dlg.addEventListener('click',e=>{
+  const btn=e.target.closest?.('[data-confirm]')
+  if(btn)return finish(btn.dataset.confirm==='ok')
+  if(e.target===dlg)finish(false)
+ })
+ dlg.addEventListener('cancel',e=>{e.preventDefault();finish(false)})
+ dlg.addEventListener('keydown',e=>{
+  if(e.key==='Escape'){e.preventDefault();finish(false);return}
+  if(e.key!=='Tab')return
+  const btns=[...dlg.querySelectorAll('button')]
+  if(!btns.length)return
+  const first=btns[0],last=btns[btns.length-1]
+  if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus()}
+  else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus()}
+ })
+ if(dlg.showModal)dlg.showModal();else dlg.setAttribute('open','')
+ const cancel=dlg.querySelector('[data-confirm=cancel]'),ok=dlg.querySelector('[data-confirm=ok]')
+ ;(danger?cancel:ok)?.focus?.()
+ })
+}
+if(typeof window!=='undefined')window.askConfirm=askConfirm
