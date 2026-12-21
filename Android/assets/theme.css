@@ -32,8 +32,9 @@ aside{display:none;position:fixed;bottom:92px;left:15px;right:15px;padding:14px;
 .file{border-top:1px solid var(--border);padding:14px 0}.file b{display:block;font-size:14px}.file button{margin-top:7px}.file.best{border:1px solid var(--mint);padding:13px;border-radius:14px;margin:14px 0}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto;font:14px/1.75 sans-serif}details{margin-top:12px}summary{color:var(--accent);padding:8px 0}select{max-width:100%}
 textarea,.box{border-radius:12px;border:1px solid var(--border);padding:10px;margin:8px 0}input[type=range]{accent-color:#927bff;flex:1}.soundbox>div{margin:8px 0}
-.skel{height:145px;border-radius:18px;margin:14px 0;background:linear-gradient(100deg,var(--panel) 30%,var(--border) 50%,var(--panel) 70%);background-size:300% 100%;animation:shine 1.6s linear infinite}
-@keyframes shine{to{background-position:150% 0}}.still *{animation:none!important;transition:none!important}
+.skel{position:relative;overflow:hidden;height:145px;border-radius:18px;margin:14px 0;background:var(--panel)}
+.skel:after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 20%,var(--border) 50%,transparent 80%);animation:shine 1.6s linear infinite}
+@keyframes shine{from{transform:translateX(100%)}to{transform:translateX(-100%)}}.still *{animation:none!important;transition:none!important}
 .gallery img{width:80%;height:170px;object-fit:contain;background:#090e1c;border-radius:15px}
 [hidden]{display:none!important}@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 
@@ -51,3 +52,64 @@ body.os-hold> :not(#os-modal){visibility:hidden!important}
 .os-actions a,.os-actions button,.os-box button{border:0;padding:12px 17px;display:inline-block;border-radius:14px;color:#ebefff;background:#30405b;font-weight:600;text-decoration:none;cursor:pointer}
 .os-actions a:first-child,.os-box button{color:#102237;background:#70edd0}
 @media(prefers-reduced-motion:no-preference){body:not(.still) .os-mark{animation:os-up .32s ease-out}@keyframes os-up{from{transform:translateY(-8px) scale(.9)}to{transform:none}}}
+
+/* Scroll-black-flash fix: opaque page background behind compositor tiles,
+   and pause perpetual animations while the user is scrolling so the
+   compositor only has to move already-painted layers. */
+html{background:#0e1220;color-scheme:dark}
+html:has(body.light){background:#f5f7fc;color-scheme:light}
+body{min-height:100vh}
+html.scrolling .hero i,html.scrolling .skel:after{animation-play-state:paused}
+
+/* Detail page (1.1.2): meta chips and README typography, static colours. */
+.heroDesc{margin:12px 0;line-height:1.8}
+.metaChips{display:flex;flex-wrap:wrap;gap:7px;margin:10px 0}
+.metaChips span{background:var(--tint);border:1px solid var(--border);border-radius:999px;padding:3px 11px;font-size:12.5px}
+.readText{line-height:1.85;padding-top:8px}
+.readText p{margin:0 0 11px;text-align:start}
+.readText h3,.readText h4,.readText h5{margin:20px 0 9px;text-align:start;line-height:1.5}
+.readText h3{font-size:19px}.readText h4{font-size:16.5px}.readText h5{font-size:15px}
+.readText ul,.readText ol{margin:0 0 13px;padding-inline-start:23px}
+.readText li{margin:4px 0;text-align:start}
+.readText a{color:var(--mint);text-decoration:underline;text-underline-offset:3px}
+.readText code{background:var(--tint);border-radius:6px;padding:1px 6px;font-size:13px}
+.readText pre{background:var(--tint);border:1px solid var(--border);border-radius:12px;padding:13px;text-align:left}
+.readText blockquote{border-inline-start:3px solid var(--border);margin:0 0 13px;padding:2px 13px;color:var(--muted)}
+.mdAlert{border:1px solid var(--border);border-inline-start:4px solid var(--mint);border-radius:12px;padding:11px 15px;margin:0 0 13px;background:var(--tint)}
+.mdAlert.warning,.mdAlert.caution{border-inline-start-color:#e5ad50}
+.mdAlert p{margin:6px 0 0}
+.mdTable{overflow-x:auto;margin:0 0 13px}
+.mdTable table{border-collapse:collapse}
+.mdTable th,.mdTable td{border:1px solid var(--border);padding:6px 11px;text-align:start}
+
+/* Versions & files redesign (1.1.2): compact candidate, labelled RTL file
+   rows, other-platform files dimmed. Static colours only. */
+.fileRow{display:flex;gap:12px;align-items:flex-start}
+.fileKind{flex:none;min-width:52px;text-align:center;font:bold 12px sans-serif;background:var(--tint);color:var(--accent);border:1px solid var(--border);border-radius:10px;padding:8px 4px}
+.fileMain{flex:1;min-width:0}
+.candidateLabel{display:block;font-weight:700}
+.candidateWhy{color:var(--muted);font-size:13px;margin:4px 0}
+.fileBadges{display:flex;gap:6px;flex-wrap:wrap;margin:5px 0 2px}
+.badge{font-size:12px;font-weight:600;border-radius:999px;padding:2px 10px;border:1px solid var(--border);color:var(--muted)}
+.badge.ok{color:var(--mint)}
+.badge.warnBadge{color:#e8b34b}
+.fileMeta{display:flex;gap:4px 16px;flex-wrap:wrap;color:var(--muted);font-size:13px;margin:3px 0}
+.notForDevice{opacity:.62}
+.installWarn{background:var(--tint);border:1px solid var(--border);border-radius:12px;padding:12px 14px;font-size:14px;line-height:1.8}
+.sourceBox{border:1px solid var(--border);border-radius:14px;padding:13px 14px;margin:12px 0}
+select{background:var(--panel);color:var(--fg);border:1px solid var(--border);border-radius:11px;padding:9px 12px;font:inherit}
+
+/* Internal confirmation dialog (1.1.2): Arabic RTL, themed, no blur. */
+.confirmDialog{border:1px solid var(--border);background:var(--panel);color:var(--fg);border-radius:20px;padding:20px;width:min(480px,92vw);box-sizing:border-box;direction:rtl;text-align:right}
+.confirmDialog::backdrop{background:#05070fd9}
+.confirmHead{display:flex;align-items:center;gap:12px;margin-bottom:8px}
+.confirmHead h2{font-size:19px;margin:0}
+.confirmBody{line-height:1.8;font-size:14.5px}
+.confirmBody p{margin:8px 0}
+.confirmApp{display:flex;align-items:center;gap:12px;margin-bottom:8px}
+.confirmApp small{display:block;color:var(--muted)}
+.confirmFile{font-weight:700;overflow-wrap:anywhere;background:var(--tint);border:1px solid var(--border);border-radius:11px;padding:9px 12px;text-align:left}
+.confirmWarn{background:var(--tint);border:1px solid var(--border);border-radius:11px;padding:10px 13px}
+.confirmActions{display:flex;gap:10px;margin-top:16px}
+.confirmActions button{flex:1;padding:12px 16px;font-size:15px}
+.dangerBtn{background:#c62f3b;color:white}

@@ -104,7 +104,7 @@ const ShelfUpdate=(()=>{
   panel=document.createElement('div');panel.id='os-modal';panel.hidden=true
   panel.setAttribute('role','dialog');panel.setAttribute('aria-modal','true')
   document.body.appendChild(panel)
-  document.addEventListener('click',e=>{
+  document.addEventListener('click',async e=>{
    const btn=e.target.closest('[data-os]')
    if(!btn)return
    const a=btn.dataset.os
@@ -114,7 +114,7 @@ const ShelfUpdate=(()=>{
    if(a==='check'&&!locked&&!busy){
     const s=repoName(pinned||get('source').value)
     if(!s)return status('اكتب المالك واسم المستودع مثل owner/OpenShelf')
-    if(s!==repo()&&!confirm('تثق في '+s+' كمصدر لتحديثات OpenShelf؟ يمكن لهذا الناشر فرض تحديث يمنع فتح المتجر.'))return
+    if(s!==repo()&&!(await window.askConfirm({title:'تغيير مصدر التحديثات؟',body:'<p>هتثق في <bdi dir="ltr">'+s+'</bdi> كمصدر لتحديثات OpenShelf؟ الناشر ده يقدر يفرض تحديث يمنع فتح المتجر.</p>',confirmLabel:'أثق في المصدر',danger:true})))return
     check(true,s)
    }
   })
