@@ -4,7 +4,7 @@ import hashlib,zlib,zipfile,io
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes,serialization
 from cryptography.hazmat.primitives.asymmetric import padding
-apk=Path('../Packages/OpenShelf-Android-1.1.1.apk')
+apk=Path('../Packages/OpenShelf-Android-1.1.2.apk')
 raw=apk.read_bytes()
 cd=unpack_from('<I',raw,len(raw)-6)[0]
 assert raw[cd-16:cd]==b'APK Sig Block 42'
