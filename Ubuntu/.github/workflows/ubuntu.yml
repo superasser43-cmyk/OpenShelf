@@ -11,12 +11,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 test_core.py && node test_frontend.js
-      - run: ./build.sh && dpkg-deb -I openshelf_1.5.1_all.deb
-      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth python3-venv ./openshelf_1.5.1_all.deb
+      - run: ./build.sh && dpkg-deb -I openshelf_1.5.2_all.deb
+      - run: sudo apt-get update && sudo apt-get install -y xvfb xauth python3-venv ./openshelf_1.5.2_all.deb
       - run: xvfb-run -a /usr/bin/python3 test_window.py
       - run: python3 -m venv /tmp/ui && /tmp/ui/bin/pip install playwright && /tmp/ui/bin/playwright install --with-deps chromium
       - run: /tmp/ui/bin/python test_ui.py
       - uses: actions/upload-artifact@v4
         with:
           name: openshelf-${{ matrix.os }}
-          path: openshelf_1.5.1_all.deb
+          path: openshelf_1.5.2_all.deb

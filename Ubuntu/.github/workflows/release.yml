@@ -2,7 +2,7 @@ name: Publish Ubuntu package
 on:
   workflow_dispatch:
   push:
-    tags: ['v1.5.1']
+    tags: ['ubuntu-v1.5.2']
 permissions:
   contents: write
 jobs:
@@ -13,10 +13,10 @@ jobs:
       - run: python3 test_core.py && node test_frontend.js
       - run: |
           sh build.sh
-          dpkg-deb -x openshelf_1.5.1_all.deb /tmp/check
+          dpkg-deb -x openshelf_1.5.2_all.deb /tmp/check
           cmp LICENSE /tmp/check/usr/share/doc/openshelf/copyright
-          sha256sum openshelf_1.5.1_all.deb > SHA256SUMS
+          sha256sum openshelf_1.5.2_all.deb > SHA256SUMS
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create v1.5.1 openshelf_1.5.1_all.deb SHA256SUMS --target "$GITHUB_SHA" --prerelease --title "OpenShelf 1.5.1 · Ubuntu Alpha" --notes "0BSD license. Experimental Ubuntu build. Review upstream publishers before installing apps."
+          gh release create ubuntu-v1.5.2 openshelf_1.5.2_all.deb SHA256SUMS --target "$GITHUB_SHA" --prerelease --title "OpenShelf 1.5.2 · Ubuntu Alpha" --notes "0BSD license. Experimental Ubuntu build. Review upstream publishers before installing apps."
