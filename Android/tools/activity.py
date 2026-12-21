@@ -22,6 +22,12 @@ def build():
     c.call('call',W,'getSettings',WS,[],[0],3)
     for key,val in [('JavaScriptEnabled',1),('DomStorageEnabled',1),('AllowFileAccess',2),('AllowContentAccess',2),('MediaPlaybackRequiresUserGesture',2)]:
         c.call('call',WS,'set'+key,'V',['Z'],[3,val])
+    # Opaque WebView background (#0e1220) so unpainted tiles during fast
+    # scrolling show the theme colour instead of flashing black.
+    c.const(1,14);c.const(2,18);c.const(4,32)
+    c.call('static','Landroid/graphics/Color;','rgb','I',['I','I','I'],[1,2,4],1)
+    c.call('call','Landroid/view/View;','setBackgroundColor','V',['I'],[0,1])
+    c.const(2,0)
     c.new(4,B);c.call('init',B,'<init>','V',[],[4])
     c.call('call',W,'setWebViewClient','V',[WC],[0,4])
     chrome='Landroid/webkit/WebChromeClient;';c.new(4,chrome);c.call('init',chrome,'<init>','V',[],[4]);c.call('call',W,'setWebChromeClient','V',[chrome],[0,4])

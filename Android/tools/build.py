@@ -45,6 +45,12 @@ def build():
     html=(assets/'shell.html').read_text().replace('LOGO_DATA',base64.b64encode(logo).decode())
     for name in ['theme.css','sound.js','updater.js','store.js']:
         html=html.replace('/*'+name.split('.')[0].upper()+'*/',(assets/name).read_text())
+    # Bundle the last good explore index so first-run/offline explore works;
+    # the app refreshes it from the repository when it can.  Escape `</` so
+    # a project description can never close the script element.
+    index=Path('../explore-index.json')
+    bundled=index.read_text().strip().replace('</','<\\/') if index.exists() else 'null'
+    html=html.replace('/*EXPLORE_INDEX*/null',bundled)
     buf=io.BytesIO()
     with zipfile.ZipFile(buf,'w') as z:
         for name,data in [('AndroidManifest.xml',package.manifest()),('classes.dex',activity.build()),('resources.arsc',package.resources()),('res/drawable/logo.png',logo),('assets/index.html',html.encode())]:
@@ -53,7 +59,7 @@ def build():
             delta=(-buf.tell()-30-len(name))%4
             if delta:info.extra=struct.pack('<HH',0xcafe,delta)+bytes(delta)
             z.writestr(info,data)
-    path=Path('../Packages/OpenShelf-Android-1.1.1.apk')
+    path=Path('../Packages/OpenShelf-Android-1.1.2.apk')
     path.parent.mkdir(exist_ok=True)
     path.write_bytes(sign(buf.getvalue()))
     print(path,path.stat().st_size)
