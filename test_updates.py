@@ -25,7 +25,7 @@ with tempfile.TemporaryDirectory() as tmp,sync_playwright() as pw:
         def handle(route):
             if route.request.url.startswith('http://127.0.0.1:'):return route.continue_()
             if route.request.url=='https://openshelf.invalid/':
-                with zipfile.ZipFile('Packages/OpenShelf-Android-1.1.2.apk') as apk:
+                with zipfile.ZipFile('Packages/OpenShelf-Android-1.1.3.apk') as apk:
                     return route.fulfill(content_type='text/html',body=apk.read('assets/index.html').replace(b'__CPU__',b'aarch64'))
             if route.request.url.startswith('https://api.github.com/repos/superasser43-cmyk/OpenShelf/releases?') and rows is not None:
                 return route.fulfill(content_type='application/json',headers={'Access-Control-Allow-Origin':'*'},body=json.dumps(rows))

@@ -375,7 +375,7 @@ async function comparison(id){
 function settings(){
  main.innerHTML=`<h2>التخصيص</h2>${typeof ShelfUpdate==='undefined'?'':ShelfUpdate.controls()}${Sound.controls()}<div class="panel">${Object.entries({light:'المظهر الفاتح',still:'تقليل الحركة',hide:'إخفاء صور الناشرين',private:'عدم حفظ المشاهدات',manual:'إيقاف التمرير التلقائي'}).map(([key,label])=>`<div class="between file"><b>${label}</b>${button('toggle',pref[key]?'مفعّل':'متوقف',key)}</div>`).join('')}</div>
  <div class="panel"><h3>البيانات</h3><div class="strip">${button('clearRecent','مسح المشاهدات')}${button('cache','تنظيف الذاكرة المؤقتة')}</div><p class="muted">يمكنك إزالة التطبيق من إعدادات أندرويد. الملفات المحفوظة في التنزيلات تبقى على جهازك.</p></div>
- <div class="panel">OpenShelf · Android 1.1.2 · 0BSD<p dir="ltr">${esc(cpu)}</p>الصور المميزة بعبارة ناشر تخص حساب GitHub. الترشيح تقريبي حسب المعمارية واسم الملف.</div>`
+ <div class="panel">OpenShelf · Android 1.1.3 · 0BSD<p dir="ltr">${esc(cpu)}</p>الصور المميزة بعبارة ناشر تخص حساب GitHub. الترشيح تقريبي حسب المعمارية واسم الملف.</div>`
 }
 window.handleBack=(tone=true)=>{
  if(typeof ShelfUpdate!=='undefined'&&ShelfUpdate.back())return
@@ -472,6 +472,6 @@ let scrollIdle
 window.addEventListener('scroll',()=>{document.documentElement.classList.add('scrolling');clearTimeout(scrollIdle);scrollIdle=setTimeout(()=>document.documentElement.classList.remove('scrolling'),160);if(more&&!pref.manual&&scrollY+innerHeight>document.body.scrollHeight-600)more()},{passive:true})
 theme()
 if(typeof ShelfUpdate==='undefined')go('home')
-else ShelfUpdate.init({platform:'android',version:'1.1.2',state:JSON.parse(localStorage.getItem('selfUpdate')||'{}'),
+else ShelfUpdate.init({platform:'android',version:'1.1.3',state:JSON.parse(localStorage.getItem('selfUpdate')||'{}'),
  write:x=>localStorage.setItem('selfUpdate',JSON.stringify(x)),enter:()=>go('home')})
 
