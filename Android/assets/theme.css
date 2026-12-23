@@ -113,3 +113,44 @@ select{background:var(--panel);color:var(--fg);border:1px solid var(--border);bo
 .confirmActions{display:flex;gap:10px;margin-top:16px}
 .confirmActions button{flex:1;padding:12px 16px;font-size:15px}
 .dangerBtn{background:#c62f3b;color:white}
+
+/* Design pass (1.1.4): inline SVG icons everywhere and motion that costs only
+   transform/opacity. No filters, no blurred layers, no layout animation. */
+.ico{width:1.15em;height:1.15em;flex:none;vertical-align:-.18em;pointer-events:none}
+button .ico,summary .ico{width:17px;height:17px}
+#back .ico,#gear .ico{width:22px;height:22px}
+form button .ico{width:21px;height:21px}
+.heart{font-size:22px;background:none;padding:5px;min-width:38px;display:inline-flex;align-items:center;justify-content:center}
+.heart .ico{width:23px;height:23px;transition:transform .16s cubic-bezier(.34,1.56,.64,1)}
+button.on .ico{animation:iconPop .36s cubic-bezier(.34,1.56,.64,1)}
+@keyframes iconPop{0%{transform:scale(.72)}55%{transform:scale(1.14)}100%{transform:none}}
+button,.app,summary{transition:transform .15s cubic-bezier(.22,1,.36,1),background-color .18s ease,color .18s ease,border-color .18s ease}
+button:active,.app:active,summary:active{transform:scale(.955)}
+.app:active{border-color:var(--mint)}
+main>*{animation:riseIn .32s cubic-bezier(.22,1,.36,1) both}
+main>*:nth-child(2){animation-delay:.035s}
+main>*:nth-child(3){animation-delay:.07s}
+main>*:nth-child(4){animation-delay:.1s}
+main>*:nth-child(n+5){animation-delay:.13s}
+@keyframes riseIn{from{opacity:0;transform:translateY(9px)}to{opacity:1;transform:none}}
+.grid .app{animation:riseIn .3s cubic-bezier(.22,1,.36,1) both}
+.grid .app:nth-child(2){animation-delay:.05s}
+.grid .app:nth-child(3){animation-delay:.1s}
+.grid .app:nth-child(4){animation-delay:.15s}
+.grid .app:nth-child(n+5){animation-delay:.2s}
+aside.show{animation:toastIn .28s cubic-bezier(.22,1,.36,1)}
+@keyframes toastIn{from{opacity:0;transform:translateY(16px) scale(.97)}to{opacity:1;transform:none}}
+.confirmDialog[open]{animation:popIn .24s cubic-bezier(.22,1,.36,1)}
+@keyframes popIn{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
+.os-mark .ico{width:26px;height:26px}
+nav{--n:5;--i:0}
+nav .navInd{position:absolute;top:6px;bottom:10px;right:4px;width:calc((100% - 8px)/var(--n));border-radius:15px;background:var(--tint);box-shadow:inset 0 0 0 1px var(--border);transform:translateX(calc(var(--i) * -100%));opacity:1;transition:transform .34s cubic-bezier(.22,1,.36,1),opacity .2s ease;pointer-events:none;will-change:transform}
+nav.noTab .navInd{opacity:0;transform:translateX(calc(var(--i) * -100%)) scale(.86)}
+nav button{position:relative;z-index:1;background:none;transition:color .2s ease,transform .15s cubic-bezier(.22,1,.36,1)}
+nav button.on{background:none;color:var(--mint);font-weight:700}
+nav .navIco{display:block;line-height:0;font-style:normal}
+nav .navTxt{display:block;font-style:normal}
+nav button.on .navIco{animation:navPop .44s cubic-bezier(.34,1.56,.64,1)}
+@keyframes navPop{0%{transform:translateY(0) scale(1)}30%{transform:translateY(-6px) scale(1.16)}65%{transform:translateY(1px) scale(.96)}100%{transform:none}}
+nav button:active .navIco{transform:scale(.88)}
+.chip:active,.strip button:active{transform:scale(.94)}

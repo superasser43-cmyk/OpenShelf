@@ -5,7 +5,8 @@ const opts=JSON.parse(localStorage.getItem('shelf1')||'{}')
 const pref={fav:{},watch:{},downloads:[],reviews:{},recent:[],...opts}
 function save(){localStorage.setItem('shelf1',JSON.stringify(pref))}
 const labels={home:'الرئيسية',search:'استكشف',library:'مكتبتي',jobs:'التنزيلات',wish:'المفضلة'}
-const navPaths=['M3 10 12 3 21 10V21H15V14H9V21H3Z','M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M16 8l-3 5-5 3 3-5Z','M3 5h5v15H3zM11 5v15m4-14 6 14','M12 3v12m-6-6 6 6 6-6M3 16v5h18v-5','M12 21 3 12C-2 4 8 0 12 7C16 0 26 4 21 12Z']
+const settingIcon={light:'spark',still:'layers',hide:'shield',private:'close',manual:'refresh'}
+const navPaths=['M4 10.6 12 4l8 6.6V20a1 1 0 0 1-1 1h-4.6v-6.2H9.6V21H5a1 1 0 0 1-1-1Z','M20.4 12a8.4 8.4 0 1 1-16.8 0 8.4 8.4 0 0 1 16.8 0ZM15.4 8.6l-2 4.8-4.8 2 2-4.8Z','M5 4.8h9.4A2.6 2.6 0 0 1 17 7.4V20H7.6A2.6 2.6 0 0 1 5 17.4ZM8.6 4.8V20','M12 4.2v9.6m0 0 3.8-3.8M12 13.8 8.2 10M5 19.4h14','M12 20.3S4 15.4 4 9.9A4.4 4.4 0 0 1 12 7.1a4.4 4.4 0 0 1 8 2.8c0 5.5-8 10.4-8 10.4Z']
 const apps=[
  ['localsend/localsend','مشاركة الملفات بين أجهزتك عبر الشبكة المحلية'],
  ['FossifyOrg/Gallery','تصفّح الصور والفيديو وتنظيم الألبومات'],
@@ -79,8 +80,8 @@ function item(m){return {id:m.full_name,desc:m.description,stars:m.stargazers_co
 function card(x){
  catalog.set(x.id,x)
  const [owner,name]=x.id.split('/')
- return `<article class="app card" data-a="detail" data-v="${esc(x.id)}"><div class="row">${icon(x.id)}<div class="identity"><b dir="ltr">${esc(name)}</b><small dir="ltr">${esc(owner)}</small></div>${button('fav',pref.fav[x.id]?'♥':'♡',x.id,'heart')}</div>
- <p dir="auto">${esc(x.desc||x.id)}</p><footer><small class="mint">${x.stars!=null?'★ '+x.stars.toLocaleString('en'):'GitHub'} ${esc(x.license)}</small>${button('pick',picked.has(x.id)?'✓ محدد':'+ مقارنة',x.id)}</footer></article>`
+ return `<article class="app card" data-a="detail" data-v="${esc(x.id)}"><div class="row">${icon(x.id)}<div class="identity"><b dir="ltr">${esc(name)}</b><small dir="ltr">${esc(owner)}</small></div>${button('fav',ICO.heart(!!pref.fav[x.id]),x.id,'heart'+(pref.fav[x.id]?' on':''))}</div>
+ <p dir="auto">${esc(x.desc||x.id)}</p><footer><small class="mint">${x.stars!=null?ICO.star(true)+' '+x.stars.toLocaleString('en'):'GitHub'} ${esc(x.license)}</small>${button('pick',picked.has(x.id)?ICO.check()+' محدد':ICO.plus()+' مقارنة',x.id)}</footer></article>`
 }
 const grid=xs=>'<div class="grid">'+xs.map(card).join('')+'</div>'
 const chips=()=>'<div class="strip">'+Object.entries(topics).map(([k,v])=>button('search',k,'topic:'+v)).join('')+'</div>'
@@ -198,7 +199,18 @@ function askConfirm({title,body='',confirmLabel='تأكيد',cancelLabel='إلغ
 if(typeof window!=='undefined')window.askConfirm=askConfirm
 
 function bars(){
- $('nav').innerHTML=Object.entries(labels).map(([k,v],i)=>button(k,`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="${navPaths[i]}"/></svg>${v}`,'',k===page?'on':'')).join('')
+ const rows=Object.entries(labels),nav=$('nav')
+ // Build the bar once so the highlight slides between tabs instead of being
+ // re-created (and jumping) on every navigation.
+ if(nav.dataset.built!=='1'){
+  nav.innerHTML='<i class="navInd" aria-hidden="true"></i>'+rows.map(([k,v],i)=>button(k,`<i class="navIco"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="${navPaths[i]}"/></svg></i><i class="navTxt">${v}</i>`,'')).join('')
+  nav.dataset.built='1'
+  nav.style.setProperty('--n',String(rows.length))
+ }
+ for(const b of nav.querySelectorAll('button'))b.classList.toggle('on',b.dataset.a===page)
+ const at=rows.findIndex(([k])=>k===page)
+ nav.classList.toggle('noTab',at<0)
+ if(at>=0)nav.style.setProperty('--i',String(at))
  $('#back').hidden=stack.length<2
 }
 function selection(){
@@ -225,9 +237,9 @@ async function go(a,v='',push=true){
  }
  if(a==='detail'){main.innerHTML=loading;await details(v,id)}
  if(a==='wish')main.innerHTML='<h2>المفضلة</h2>'+tray+(Object.keys(pref.fav).length?grid(Object.values(pref.fav)):'اضغط على القلب لحفظ تطبيق.')
- if(a==='jobs')main.innerHTML=`<h2>طلبات التنزيل</h2><div class="between">${button('downloads','فتح تنزيلات النظام','','primary')}${button('erase','مسح السجل')}</div><p class="muted">تابع حالة التنزيل وافتح ملف APK من تنزيلات أندرويد. السجل يعرض الطلبات فقط. لإلغاء تثبيت تطبيق بكل بياناته: إعدادات أندرويد ← التطبيقات ← اختر التطبيق ← إلغاء التثبيت، والنظام نفسه بيمسح بياناته وكاشه.</p>${pref.downloads.map((d,i)=>`<div class="panel"><b dir="ltr">${esc(d.name)}</b><p>${esc(d.r)} · ${esc(d.date)}</p><div class="row">${button('detail','الإصدارات',d.r)}${button('forget','حذف السجل',i)}</div></div>`).join('')}`
+ if(a==='jobs')main.innerHTML=`<h2>طلبات التنزيل</h2><div class="between">${button('downloads',ICO.download()+' فتح تنزيلات النظام','','primary')}${button('erase',ICO.trash()+' مسح السجل')}</div><p class="muted">تابع حالة التنزيل وافتح ملف APK من تنزيلات أندرويد. السجل يعرض الطلبات فقط. لإلغاء تثبيت تطبيق بكل بياناته: إعدادات أندرويد ← التطبيقات ← اختر التطبيق ← إلغاء التثبيت، والنظام نفسه بيمسح بياناته وكاشه.</p>${pref.downloads.map((d,i)=>`<div class="panel"><b dir="ltr">${esc(d.name)}</b><p>${esc(d.r)} · ${esc(d.date)}</p><div class="row">${button('detail','الإصدارات',d.r)}${button('forget','حذف السجل',i)}</div></div>`).join('')}`
  if(a==='library'){
- main.innerHTML=`<h2>مكتبتي</h2><p class="muted">مشاريع تتابعها يدويًا. لا نفحص التطبيقات المثبّتة على هاتفك.</p>${button('updates','فحص الإصدارات')}<div id="checks"></div>${tray}${grid(Object.values(pref.watch))}`
+ main.innerHTML=`<h2>مكتبتي</h2><p class="muted">مشاريع تتابعها يدويًا. لا نفحص التطبيقات المثبّتة على هاتفك.</p>${button('updates',ICO.refresh()+' فحص الإصدارات')}<div id="checks"></div>${tray}${grid(Object.values(pref.watch))}`
  }
  if(a==='settings')settings()
  if(a==='compare')await comparison(id)
@@ -243,10 +255,10 @@ async function details(r,id){
  current=item(m);versions=list;releasePage=1;catalog.set(current.id,current)
  if(!pref.private){pref.recent=[current,...pref.recent.filter(x=>x.id!==current.id)].slice(0,10);save()}
  const review=pref.reviews[current.id]||{}
- main.innerHTML=`<div class="panel appHero"><div class="row">${icon(current.id)}<div class="identity"><b dir="ltr">${esc(current.id.split('/')[1])}</b><small dir="ltr">${esc(current.id)}</small></div>${button('fav',pref.fav[current.id]?'♥':'♡',current.id,'heart')}</div><p class="heroDesc" dir="auto">${esc(current.desc||'لا يوجد وصف من الناشر لهذا المشروع.')}</p><div class="metaChips"><span>★ ${current.stars} نجمة</span><span>الرخصة: ${esc(current.license||'غير محددة')}</span><span>آخر تحديث: ${esc(current.pushed?.slice(0,10)||'غير معروف')}</span><span>جهازك: ${esc(abi(cpu)||cpu)}</span></div>${current.archived?'<p class="bad">المشروع مؤرشف</p>':''}<div class="strip">${button('watch',pref.watch[current.id]?'إلغاء المتابعة':'متابعة الإصدار',current.id)}${button('github','GitHub ↗',current.id)}${button('pick',picked.has(current.id)?'✓ محدد':'مقارنة',current.id)}</div><div id="compare" class="row"></div></div>
+ main.innerHTML=`<div class="panel appHero"><div class="row">${icon(current.id)}<div class="identity"><b dir="ltr">${esc(current.id.split('/')[1])}</b><small dir="ltr">${esc(current.id)}</small></div>${button('fav',ICO.heart(!!pref.fav[current.id]),current.id,'heart'+(pref.fav[current.id]?' on':''))}</div><p class="heroDesc" dir="auto">${esc(current.desc||'لا يوجد وصف من الناشر لهذا المشروع.')}</p><div class="metaChips"><span>${ICO.star(true)} ${current.stars} نجمة</span><span>الرخصة: ${esc(current.license||'غير محددة')}</span><span>آخر تحديث: ${esc(current.pushed?.slice(0,10)||'غير معروف')}</span><span>جهازك: ${esc(abi(cpu)||cpu)}</span></div>${current.archived?'<p class="bad">المشروع مؤرشف</p>':''}<div class="strip">${button('watch',ICO.clock()+(pref.watch[current.id]?' إلغاء المتابعة':' متابعة الإصدار'),current.id)}${button('github',ICO.external()+' GitHub',current.id)}${button('pick',picked.has(current.id)?ICO.check()+' محدد':ICO.plus()+' مقارنة',current.id)}</div><div id="compare" class="row"></div></div>
  <div id="versions" class="panel"></div>
  <div class="panel" id="read">${button('read','عرض الوصف والصور')}</div>
- <div class="panel"><b>تقييمي الخاص</b><div class="strip" id="stars" dir="ltr">${[1,2,3,4,5].map(n=>button('star',n<=review.score?'★':'☆',n)).join('')}</div><textarea maxlength="800" placeholder="اكتب تعليقك">${esc(review.note)}</textarea>${button('review','حفظ التقييم')}</div>
+ <div class="panel"><b>تقييمي الخاص</b><div class="strip" id="stars" dir="ltr">${[1,2,3,4,5].map(n=>button('star',ICO.star(n<=review.score),n,n<=review.score?'on':'')).join('')}</div><textarea maxlength="800" placeholder="اكتب تعليقك">${esc(review.note)}</textarea>${button('review','حفظ التقييم')}</div>
  <h2>اكتشف أيضًا</h2>${grid(apps.filter(x=>x.id!==current.id).slice(0,3))}`
  renderRelease(Math.max(0,list.findIndex(x=>!x.prerelease)))
 }
@@ -269,7 +281,7 @@ function renderRelease(i){
  const badges=[`<span class="badge ${apk?'ok':'off'}">${kind.badge}</span>`]
  if(apk)badges.push(`<span class="badge ${mismatch?'warnBadge':'ok'}">${mismatch?'معمارية مختلفة: '+esc(arch):'معمارية: '+esc(arch||'عام أو غير محدد')}</span>`)
  if(f===target)badges.push('<span class="badge ok">المرشّح</span>')
- return `<div class="file fileRow ${f===target?'best':''} ${apk?'':'notForDevice'}"><span class="fileKind" aria-hidden="true">${esc(kind.label)}</span><div class="fileMain">${f===target?'<small class="mint candidateLabel">الملف المرشّح لجهازك</small>':''}<b dir="ltr">${esc(f.name)}</b><div class="fileBadges">${badges.join('')}</div><p class="fileMeta"><span>الحجم: <bdi>${(f.size/1048576).toFixed(1)} MB</bdi></span><span>التنزيلات: <bdi>${f.download_count}</bdi></span><span>بصمة SHA256: ${f.digest?'متوفرة من الناشر':'غير متوفرة'}</span></p>${f===target?'<p class="candidateWhy">اتّرشح لأن اسمه يطابق معمارية جهازك ('+esc(abi(cpu)||cpu)+'). الترشيح من اسم الملف بس، راجع الناشر قبل التثبيت.</p>':''}${button('get',apk?'تنزيل APK':'تنزيل',n,f===target?'primary':'')}${f.digest?'<details><summary>بصمة الناشر على GitHub</summary><pre dir="ltr">'+esc(f.digest)+'</pre></details>':''}</div></div>`
+ return `<div class="file fileRow ${f===target?'best':''} ${apk?'':'notForDevice'}"><span class="fileKind" aria-hidden="true">${esc(kind.label)}</span><div class="fileMain">${f===target?'<small class="mint candidateLabel">الملف المرشّح لجهازك</small>':''}<b dir="ltr">${esc(f.name)}</b><div class="fileBadges">${badges.join('')}</div><p class="fileMeta"><span>الحجم: <bdi>${(f.size/1048576).toFixed(1)} MB</bdi></span><span>التنزيلات: <bdi>${f.download_count}</bdi></span><span>بصمة SHA256: ${f.digest?'متوفرة من الناشر':'غير متوفرة'}</span></p>${f===target?'<p class="candidateWhy">اتّرشح لأن اسمه يطابق معمارية جهازك ('+esc(abi(cpu)||cpu)+'). الترشيح من اسم الملف بس، راجع الناشر قبل التثبيت.</p>':''}${button('get',ICO.download()+(apk?' تنزيل APK':' تنزيل'),n,f===target?'primary':'')}${f.digest?'<details><summary>بصمة الناشر على GitHub</summary><pre dir="ltr">'+esc(f.digest)+'</pre></details>':''}</div></div>`
  }
  const apks=assetList.filter(f=>/\.apk$/i.test(f.name)&&f!==target)
  const others=assetList.filter(f=>!/\.apk$/i.test(f.name))
@@ -279,7 +291,7 @@ function renderRelease(i){
  <details><summary>سجل التغييرات</summary><pre dir="auto">${esc(release.body||'')}</pre></details>
  ${target?file(target):'<p class="bad">لا يوجد اختيار تلقائي مؤكد لهذا الإصدار. راجع المعمارية يدويًا من القائمة.</p>'}${apks.map(file).join('')}
  ${others.length?`<details><summary>ملفات مش لأندرويد (${others.length})</summary>${others.map(file).join('')}</details>`:''}`:'<p>لا توجد إصدارات منشورة.</p>'}
- <div class="sourceBox"><b>الكود المصدري</b><p class="muted">نسخة الكود كما نشرها صاحب المشروع، مش ملف تثبيت جاهز.</p>${button('source','تنزيل الكود ZIP',release?.tag_name||current.branch)}</div>
+ <div class="sourceBox"><b>الكود المصدري</b><p class="muted">نسخة الكود كما نشرها صاحب المشروع، مش ملف تثبيت جاهز.</p>${button('source',ICO.download()+' تنزيل الكود ZIP',release?.tag_name||current.branch)}</div>
  <p class="installWarn"><b>تنبيه قبل التثبيت:</b> راجع المطوّر والإصدار وصلاحيات الحزمة قبل التثبيت. التطبيق يعرض البصمة المعلنة فقط، ولا يثبّت حزمًا تلقائيًا، ووجود المشروع في فهرس المتجر مش ضمان أمان.</p>`
 }
 function mdInline(text,r,branch){
@@ -360,7 +372,7 @@ async function readme(){
  media+=`<img loading="lazy" decoding="async" alt="" src="${esc(u.href)}">`
  }catch{}
  }
- $('#read').innerHTML='<div class="between"><b>من صفحة المشروع</b>'+button('github','README على GitHub ↗',current.id)+'</div>'+(media?'<div class="strip gallery">'+media+'</div>':'')+'<div class="readText">'+formattedMd(text,current.id,current.branch)+'</div><details><summary>عرض نص README الخام</summary><pre dir="auto">'+esc(text)+'</pre></details>'
+ $('#read').innerHTML='<div class="between"><b>من صفحة المشروع</b>'+button('github',ICO.external()+' README على GitHub',current.id)+'</div>'+(media?'<div class="strip gallery">'+media+'</div>':'')+'<div class="readText">'+formattedMd(text,current.id,current.branch)+'</div><details><summary>عرض نص README الخام</summary><pre dir="auto">'+esc(text)+'</pre></details>'
 }
 async function comparison(id){
  main.innerHTML=loading
@@ -373,9 +385,9 @@ async function comparison(id){
  if(id===seq)main.innerHTML='<h2>مقارنة الإصدارات</h2>'+xs.join('')
 }
 function settings(){
- main.innerHTML=`<h2>التخصيص</h2>${typeof ShelfUpdate==='undefined'?'':ShelfUpdate.controls()}${Sound.controls()}<div class="panel">${Object.entries({light:'المظهر الفاتح',still:'تقليل الحركة',hide:'إخفاء صور الناشرين',private:'عدم حفظ المشاهدات',manual:'إيقاف التمرير التلقائي'}).map(([key,label])=>`<div class="between file"><b>${label}</b>${button('toggle',pref[key]?'مفعّل':'متوقف',key)}</div>`).join('')}</div>
- <div class="panel"><h3>البيانات</h3><div class="strip">${button('clearRecent','مسح المشاهدات')}${button('cache','تنظيف الذاكرة المؤقتة')}</div><p class="muted">يمكنك إزالة التطبيق من إعدادات أندرويد. الملفات المحفوظة في التنزيلات تبقى على جهازك.</p></div>
- <div class="panel">OpenShelf · Android 1.1.3 · 0BSD<p dir="ltr">${esc(cpu)}</p>الصور المميزة بعبارة ناشر تخص حساب GitHub. الترشيح تقريبي حسب المعمارية واسم الملف.</div>`
+ main.innerHTML=`<h2>التخصيص</h2>${typeof ShelfUpdate==='undefined'?'':ShelfUpdate.controls()}${Sound.controls()}<div class="panel">${Object.entries({light:'المظهر الفاتح',still:'تقليل الحركة',hide:'إخفاء صور الناشرين',private:'عدم حفظ المشاهدات',manual:'إيقاف التمرير التلقائي'}).map(([key,label])=>`<div class="between file"><b>${(ICO[settingIcon[key]]||ICO.settings)()} ${label}</b>${button('toggle',pref[key]?'مفعّل':'متوقف',key)}</div>`).join('')}</div>
+ <div class="panel"><h3>البيانات</h3><div class="strip">${button('clearRecent',ICO.trash()+' مسح المشاهدات')}${button('cache',ICO.refresh()+' تنظيف الذاكرة المؤقتة')}</div><p class="muted">يمكنك إزالة التطبيق من إعدادات أندرويد. الملفات المحفوظة في التنزيلات تبقى على جهازك.</p></div>
+ <div class="panel">OpenShelf · Android 1.1.4 · 0BSD<p dir="ltr">${esc(cpu)}</p>الصور المميزة بعبارة ناشر تخص حساب GitHub. الترشيح تقريبي حسب المعمارية واسم الملف.</div>`
 }
 window.handleBack=(tone=true)=>{
  if(typeof ShelfUpdate!=='undefined'&&ShelfUpdate.back())return
@@ -400,12 +412,12 @@ document.addEventListener('click',async e=>{
  if(picked.has(v))picked.delete(v)
  else if(picked.size<3)picked.set(v,catalog.get(v))
  else return say('اختر ثلاثة مشاريع كحد أقصى')
- el.textContent=picked.has(v)?'✓ محدد':'+ مقارنة';selection()
+ el.innerHTML=picked.has(v)?ICO.check()+' محدد':ICO.plus()+' مقارنة';selection()
  }
  if(a==='compare')return picked.size>=2?go('compare'):say('اختر مشروعين على الأقل')
  if(a==='fav'){
  if(pref.fav[v])delete pref.fav[v];else pref.fav[v]=catalog.get(v)
- el.textContent=pref.fav[v]?'♥':'♡';if(page==='wish')go('wish','',false)
+ el.innerHTML=ICO.heart(!!pref.fav[v]);el.classList.toggle('on',!!pref.fav[v]);if(page==='wish')go('wish','',false)
  }
  if(a==='watch'){
  if(pref.watch[v])delete pref.watch[v];else pref.watch[v]={...current,tag:versions.find(x=>!x.prerelease)?.tag_name}
@@ -427,7 +439,7 @@ document.addEventListener('click',async e=>{
  }
  if(a==='star'){
  $('#stars').dataset.value=v
- Array.from($('#stars').children).forEach((b,i)=>b.textContent=i<Number(v)?'★':'☆')
+ Array.from($('#stars').children).forEach((b,i)=>{b.innerHTML=ICO.star(i<Number(v));b.classList.toggle('on',i<Number(v))})
  }
  if(a==='review'){
  const score=Number($('#stars').dataset.value||pref.reviews[current.id]?.score)
@@ -472,6 +484,6 @@ let scrollIdle
 window.addEventListener('scroll',()=>{document.documentElement.classList.add('scrolling');clearTimeout(scrollIdle);scrollIdle=setTimeout(()=>document.documentElement.classList.remove('scrolling'),160);if(more&&!pref.manual&&scrollY+innerHeight>document.body.scrollHeight-600)more()},{passive:true})
 theme()
 if(typeof ShelfUpdate==='undefined')go('home')
-else ShelfUpdate.init({platform:'android',version:'1.1.3',state:JSON.parse(localStorage.getItem('selfUpdate')||'{}'),
+else ShelfUpdate.init({platform:'android',version:'1.1.4',state:JSON.parse(localStorage.getItem('selfUpdate')||'{}'),
  write:x=>localStorage.setItem('selfUpdate',JSON.stringify(x)),enter:()=>go('home')})
 

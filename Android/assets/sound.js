@@ -1,19 +1,21 @@
 // OpenShelf interaction sound engine. No audio files or network requests.
 const Sound=(()=>{
- let ctx,level=.36,enabled=true
- try{level=Number(localStorage.getItem('soundLevel')??.36);enabled=localStorage.getItem('soundEnabled')!=='0'}catch{}
- const notes={tap:[640,905],back:[580,420],save:[740,990,1245],download:[520,690,1040],error:[320,235]}
+ let ctx,level=.42,enabled=true
+ try{level=Number(localStorage.getItem('soundLevel')??.42);enabled=localStorage.getItem('soundEnabled')!=='0'}catch{}
+ const notes={tap:[680,1020],nav:[560,830],back:[580,420],save:[740,990,1245],download:[520,690,1040],error:[320,235]}
  function play(name='tap'){
   if(!enabled||!level)return
   try{
    if(!ctx)ctx=new (window.AudioContext||window.webkitAudioContext)()
    if(ctx.state==='suspended')ctx.resume().catch(()=>{})
    const tone=notes[name]||notes.tap
+   const crisp=name==='tap'||name==='nav'
+   const gap=crisp?.017:.048,peak=(crisp?.3:.22)*level,life=crisp?.082:.094
    tone.forEach((hz,i)=>{
-    const t=ctx.currentTime+i*(name==='tap'?.021:.048),o=ctx.createOscillator(),g=ctx.createGain()
-    o.type='sine';o.frequency.setValueAtTime(hz,t);o.frequency.exponentialRampToValueAtTime(hz*.95,t+.065)
-    g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(.22*level,t+.004);g.gain.exponentialRampToValueAtTime(.0001,t+.094)
-    o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+.10)
+    const t=ctx.currentTime+i*gap,o=ctx.createOscillator(),g=ctx.createGain()
+    o.type='sine';o.frequency.setValueAtTime(hz,t);o.frequency.exponentialRampToValueAtTime(hz*.94,t+life*.7)
+    g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(peak,t+.003);g.gain.exponentialRampToValueAtTime(.0001,t+life)
+    o.connect(g);g.connect(ctx.destination);o.start(t);o.stop(t+life+.006)
    })
   }catch{}
  }
@@ -31,7 +33,8 @@ const Sound=(()=>{
    enabled=!enabled;store();el.setAttribute('aria-checked',String(enabled));el.textContent=enabled?'مفعّلة':'مكتومة'
   }
   const a=el.dataset.a||el.dataset.action||el.id
-  play(['quick','fav','review','save','testTone'].includes(a)?'save':['install','download','jobs','get'].includes(a)?'download':['back','cancel','close','dismiss','remove'].includes(a)?'back':'tap')
+  if(el.closest&&el.closest('nav'))return play('nav')
+  play(['quick','fav','review','save','testTone'].includes(a)?'save':['install','download','jobs','get','downloads'].includes(a)?'download':['back','cancel','close','dismiss','remove','erase','clear'].includes(a)?'back':'tap')
  },true)
  document.addEventListener('input',e=>{
   if(e.target.id==='volume'){level=Number(e.target.value)/100;document.querySelector('#volumeText').textContent=e.target.value+'%';store()}

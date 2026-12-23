@@ -15,4 +15,5 @@
 |---|---|---|
 | android-v1.1.1 | `android-v1.1.1/OpenShelf-Android-1.1.1.apk` | النسخة اللي قبل 1.1.2 |
 | android-v1.1.2 | `android-v1.1.2/OpenShelf-Android-1.1.2.apk` | النسخة اللي قبل 1.1.3 (كانت بتكرش عند الفتح) |
+| android-v1.1.3 | `android-v1.1.3/OpenShelf-Android-1.1.3.apk` | إصلاح الكراش، غلاف جافا جديد |
 | ubuntu-v1.5.1 | `ubuntu-v1.5.1/openshelf_1.5.1_all.deb` | النسخة اللي قبل 1.5.2 |

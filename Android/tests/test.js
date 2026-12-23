@@ -8,11 +8,12 @@ for(const path of ['../Ubuntu/','assets/']){
   createGain(){return {gain:param,connect(){}}}
   createOscillator(){return {frequency:param,connect(){},start(){notes++},stop(){}}}
  }
- const document={querySelector:s=>els[s]??={},body:{classList:{toggle(){}}},addEventListener:(k,f)=>(handlers[k]??=[]).push(f)}
+ const node=()=>({dataset:{},style:{setProperty(){}},classList:{add(){},remove(){},toggle(){}},hidden:false,value:'',textContent:'',innerHTML:'',querySelectorAll:()=>[],appendChild(){},insertAdjacentHTML(){},setAttribute(){},focus(){}})
+ const document={querySelector:s=>els[s]??=node(),body:{classList:{toggle(){}}},addEventListener:(k,f)=>(handlers[k]??=[]).push(f)}
  const ctx=vm.createContext({window:{AudioContext,addEventListener(){}},document,URL,scrollTo(){},localStorage:{getItem:k=>data[k],setItem:(k,v)=>data[k]=v}})
  const run=s=>vm.runInContext(s,ctx)
  run(fs.readFileSync(path+'sound.js','utf8'))
- function click(id){handlers.click[0]({target:{closest:()=>({id,dataset:{},setAttribute(){}})}})}
+ function click(id){handlers.click[0]({target:{closest:()=>({id,dataset:{},setAttribute(){},closest:()=>null})}})}
  click('tap');assert.equal(notes,2)
  click('soundOn');click('tap');assert.equal(notes,2)
  assert.equal(data.soundEnabled,'0')
@@ -20,6 +21,7 @@ for(const path of ['../Ubuntu/','assets/']){
  handlers.input[0]({target:{id:'volume',value:0}})
  click('tap');assert.equal(notes,7)
  if(path==='assets/'){
+  run(fs.readFileSync(path+'icons.js','utf8'))
   run(fs.readFileSync(path+'store.js','utf8'))
   assert(els.main.innerHTML.includes('LocalSend'))
   assert(run("rank('app-arm64-v8a.apk','arm64-v8a')===3 && !rank('debug-arm64.apk','arm64-v8a') && !rank('foo-x86.apk','arm64-v8a')"))

@@ -8,7 +8,7 @@ apksigner.  Requires a JDK 17 and Android SDK build-tools + platform 34:
     ANDROID_SDK_ROOT=/path/to/sdk JAVA_HOME=/path/to/jdk17 python3 tools/build.py
 
 The page in assets/index.html is shipped byte-for-byte; pass --regenerate-page
-to rebuild it from shell.html + theme.css + sound.js + updater.js + store.js +
+to rebuild it from shell.html + icons.js + theme.css + sound.js + updater.js + store.js +
 ../explore-index.json (the old behaviour).
 """
 import base64
@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parents[1]          # Android/
 REPO = ROOT.parent                                  # repository root
 BUILD = ROOT / "build"
 OUT = REPO / "Packages"
-VERSION = "1.1.3"
+VERSION = "1.1.4"
 
 SDK = Path(os.environ.get("ANDROID_SDK_ROOT", "/workspace/sdk"))
 JAVA_HOME = Path(os.environ.get("JAVA_HOME", "/workspace/jdk-17.0.2"))
@@ -50,7 +50,7 @@ def regenerate_page():
     html = (assets / "shell.html").read_text().replace(
         "LOGO_DATA", base64.b64encode(logo).decode()
     )
-    for name in ["theme.css", "sound.js", "updater.js", "store.js"]:
+    for name in ["icons.js", "theme.css", "sound.js", "updater.js", "store.js"]:
         html = html.replace("/*" + name.split(".")[0].upper() + "*/", (assets / name).read_text())
     index = REPO / "explore-index.json"
     bundled = index.read_text().strip().replace("</", "<\\/") if index.exists() else "null"

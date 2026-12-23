@@ -35,7 +35,7 @@ const ShelfUpdate=(()=>{
  const get=id=>document.getElementById('os-'+id)
  const repo=()=>repoName(pinned||state.repo)
  function controls(){
-  return '<div class="os-box"><b>تحديث OpenShelf · '+opt.version+'</b><p>مصدر التحديثات على GitHub</p><input id="os-source" dir="ltr" aria-label="مستودع التحديثات" placeholder="owner/OpenShelf" value="'+repo()+'" '+(pinned?'readonly':'')+'><button type="button" data-os="check">فحص الآن</button><p id="os-status" role="status">'+(repo()?(state.time?'آخر فحص ناجح '+new Date(state.time).toLocaleString('ar-EG'):'جاهز للفحص'):'اربط مستودع المطوّر لتفعيل التحديثات')+'</p></div>'
+  return '<div class="os-box"><b>'+ICO.refresh()+' تحديث OpenShelf · '+opt.version+'</b><p>مصدر التحديثات على GitHub</p><input id="os-source" dir="ltr" aria-label="مستودع التحديثات" placeholder="owner/OpenShelf" value="'+repo()+'" '+(pinned?'readonly':'')+'><button type="button" data-os="check">فحص الآن</button><p id="os-status" role="status">'+(repo()?(state.time?'آخر فحص ناجح '+new Date(state.time).toLocaleString('ar-EG'):'جاهز للفحص'):'اربط مستودع المطوّر لتفعيل التحديثات')+'</p></div>'
  }
  function status(s){if(get('status'))get('status').textContent=s}
  function close(){
@@ -49,23 +49,23 @@ const ShelfUpdate=(()=>{
   document.body.classList.add('os-hold')
   for(const el of document.body.children)if(el!==panel&&!el.hasAttribute('inert')){el.setAttribute('inert','');el.setAttribute('data-os-inert','')}
   panel.hidden=false
-  panel.innerHTML='<div class="os-window"><div class="os-mark">↓</div><small dir="ltr">OpenShelf · '+opt.version+'</small><h2></h2><p></p><pre dir="auto"></pre><div class="os-actions"></div></div>'
+  panel.innerHTML='<div class="os-window"><div class="os-mark">'+ICO.download()+'</div><small dir="ltr">OpenShelf · '+opt.version+'</small><h2></h2><p></p><pre dir="auto"></pre><div class="os-actions"></div></div>'
   panel.querySelector('h2').textContent=title
   panel.querySelector('p').textContent=msg
   const actions=panel.querySelector('.os-actions')
   function btn(label,op){
-   const el=document.createElement('button');el.dataset.os=op;el.textContent=label;actions.appendChild(el)
+   const el=document.createElement('button');el.dataset.os=op;el.innerHTML=label;actions.appendChild(el)
   }
   if(release){
    panel.querySelector('pre').textContent=release.notes
    const link=document.createElement('a')
    link.href=opt.platform==='android'?'openshelf://get/'+release.url:release.url
-   link.textContent='تنزيل '+release.v+' · '+(release.size/1048576).toFixed(1)+' MB'
+   link.innerHTML=ICO.download()+' تنزيل '+release.v+' · '+(release.size/1048576).toFixed(1)+' MB'
    actions.appendChild(link)
-   if(opt.platform==='android')btn('فتح تنزيلات النظام','downloads')
+   if(opt.platform==='android')btn(ICO.download()+' فتح تنزيلات النظام','downloads')
   }
   if(!wait){
-   if(locked)btn('إعادة الفحص','retry')
+   if(locked)btn(ICO.refresh()+' إعادة الفحص','retry')
    else btn(release?'لاحقًا':'متابعة','later')
    if(locked&&!release){const a=document.createElement('a');a.href='https://github.com/'+repo()+'/releases';a.textContent='صفحة الإصدارات';actions.appendChild(a)}
   }

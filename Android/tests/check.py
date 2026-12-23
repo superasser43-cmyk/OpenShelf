@@ -11,10 +11,10 @@ import zipfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
-APK = REPO / "Packages" / "OpenShelf-Android-1.1.3.apk"
+APK = REPO / "Packages" / "OpenShelf-Android-1.1.4.apk"
 SDK = Path(os.environ.get("ANDROID_SDK_ROOT", "/workspace/sdk"))
 BT = SDK / "build-tools" / "34.0.0"
-PAGE_SHA256 = "e077041ac2db735fd738c9ee4d5a3a66d23454040838552f9b5c8e84628cc025"
+PAGE_SHA256 = "71f6716a644be6cbfb75f32c4c30068c05883af882507d1a470233c55b526c2d"
 
 
 def run(*args):
@@ -35,7 +35,7 @@ def main():
     assert badging.returncode == 0, badging.stderr
     badging = badging.stdout
     for expected in [
-        "package: name='app.openshelf' versionCode='5' versionName='1.1.3'",
+        "package: name='app.openshelf' versionCode='6' versionName='1.1.4'",
         "sdkVersion:'30'",
         "targetSdkVersion:'34'",
         "uses-permission: name='android.permission.INTERNET'",
@@ -50,7 +50,7 @@ def main():
         page = z.read("assets/index.html")
         dex = z.read("classes.dex")
     assert hashlib.sha256(page).hexdigest() == PAGE_SHA256, "page changed"
-    print("page: byte-identical", len(page), "bytes")
+    print("page: matches the built asset", len(page), "bytes")
 
     tmp = Path(__file__).resolve().parents[1] / "build" / "check.dex"
     tmp.parent.mkdir(parents=True, exist_ok=True)
